@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "seed": "node scripts/seed.mjs"
+    "seed": "node scripts/seed.mjs",
+    "seed:responses": "node scripts/seed_responses.mjs"
   },
   "dependencies": {
     "mongodb": "^6.10.0",
