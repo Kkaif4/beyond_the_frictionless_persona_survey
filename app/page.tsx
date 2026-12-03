@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Question, SurveySection } from "@/lib/questions";
 import type { ScaleScores } from "@/lib/scoring";
+import { SiteFooter } from "@/components/SiteFooter";
 
 declare global {
   interface Window {
@@ -1095,10 +1096,8 @@ export default function SurveyPage() {
         )}
       </div>
 
-      {/* Academic Footer */}
-      <footer className="pt-4 border-t border-stone-200 text-center text-[10px] text-stone-400">
-        Academic Research Study · Anonymous & Confidential
-      </footer>
+      {/* Minimal Academic Footer with About, Privacy Policy & Contact */}
+      <SiteFooter />
     </div>
   );
 }
