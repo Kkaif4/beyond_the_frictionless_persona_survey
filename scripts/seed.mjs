@@ -350,6 +350,15 @@ async function seedDatabase() {
     }
     console.log(`✓ Seeded ${standardQuestions.length} questions successfully into MongoDB.`);
 
+    console.log("Ensuring indexes on 'sections_collection' and 'questions_collection'...");
+    await Promise.all([
+      sectionsCol.createIndex({ order: 1 }),
+      sectionsCol.createIndex({ id: 1 }, { unique: true }),
+      questionsCol.createIndex({ order: 1 }),
+      questionsCol.createIndex({ id: 1 }, { unique: true }),
+    ]);
+    console.log("✓ Indexes ensured.");
+
     const totalQuestionsInDb = await questionsCol.countDocuments();
     const totalSectionsInDb = await sectionsCol.countDocuments();
     console.log(`\nVerification:\n- Questions in DB: ${totalQuestionsInDb}\n- Sections in DB: ${totalSectionsInDb}`);

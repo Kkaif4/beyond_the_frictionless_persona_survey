@@ -71,8 +71,12 @@ export async function ensureIndexes(): Promise<void> {
   if (!global._mongoIndexesPromise) {
     global._mongoIndexesPromise = (async () => {
       try {
-        const { integrity, responses, rateLimits } = await getCollections();
+        const { questions, sections, integrity, responses, rateLimits } = await getCollections();
         await Promise.all([
+          questions.createIndex({ order: 1 }),
+          questions.createIndex({ id: 1 }, { unique: true }),
+          sections.createIndex({ order: 1 }),
+          sections.createIndex({ id: 1 }, { unique: true }),
           integrity.createIndex({ hash: 1 }, { unique: true }),
           responses.createIndex({ responseId: 1 }, { unique: true }),
           responses.createIndex({ submittedAt: -1 }),
