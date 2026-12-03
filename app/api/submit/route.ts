@@ -199,11 +199,32 @@ export async function POST(req: NextRequest) {
     }
 
     console.error("Survey submission server error:", error);
+
+    const errName = error?.name || "UnknownError";
+    const errMsg = String(error?.message || "");
+    let errorCode = `ERR_SERVER:${errName}`;
+    let userMessage =
+      "A temporary server error prevented saving your response. Your answers are still intact—please click Submit again in a few seconds.";
+
+    if (errMsg.includes("DATABASE_URI")) {
+      errorCode = "ERR_DB_CONFIG";
+      userMessage =
+        "Server database configuration error (ERR_DB_CONFIG). Please ensure DATABASE_URI is configured on the server.";
+    } else if (
+      errName === "MongoServerSelectionError" ||
+      errName === "MongoNetworkTimeoutError" ||
+      errName === "MongoNetworkError"
+    ) {
+      errorCode = "ERR_DB_CONNECT";
+      userMessage =
+        "Database connection timed out (ERR_DB_CONNECT). Your answers are still intact—please click Submit again in a few seconds.";
+    }
+
     return NextResponse.json(
       {
         success: false,
-        error:
-          "A temporary server error prevented saving your response. Your answers are still intact—please click Submit again in a few seconds.",
+        errorCode,
+        error: userMessage,
       },
       { status: 500 }
     );
