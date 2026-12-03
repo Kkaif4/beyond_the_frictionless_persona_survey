@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Question, SurveySection } from "@/lib/questions";
 import type { ScaleScores } from "@/lib/scoring";
 
@@ -76,6 +76,7 @@ export default function SurveyPage() {
   const [resultSummary, setResultSummary] = useState<ResultSummary | null>(null);
   const [alreadySubmitted, setAlreadySubmitted] = useState<boolean>(false);
   const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
+  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Build deterministic, zero-PII device signature & check localStorage submission flag
   useEffect(() => {
@@ -234,7 +235,11 @@ export default function SurveyPage() {
         sectionQs.slice(currentIdx + 1).find((q) => updatedAnswers[q.id] === undefined) ||
         sectionQs.find((q) => updatedAnswers[q.id] === undefined);
 
-      setTimeout(() => {
+      if (autoScrollTimerRef.current) {
+        clearTimeout(autoScrollTimerRef.current);
+      }
+
+      autoScrollTimerRef.current = setTimeout(() => {
         if (nextQuestion) {
           const nextEl = document.getElementById(`q-${nextQuestion.id}`);
           nextEl?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -245,6 +250,37 @@ export default function SurveyPage() {
       }, 180);
     }
   };
+
+  // Focus & scroll cleanly to the first question / section top whenever a new part opens
+  useEffect(() => {
+    if (stage !== "survey") return;
+
+    if (autoScrollTimerRef.current) {
+      clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
+
+    // Ensure no premature error/red highlights appear when entering a new section
+    setUnansweredIds(new Set());
+    setErrorMessage(null);
+
+    const raf = requestAnimationFrame(() => {
+      const sectionQs = questions.filter(
+        (q) => sections[currentSectionIndex] && q.sectionId === sections[currentSectionIndex].id
+      );
+      const firstUnanswered = sectionQs.find((q) => answers[q.id] === undefined);
+
+      if (firstUnanswered && sectionQs[0]?.id !== firstUnanswered.id) {
+        const targetEl = document.getElementById(`q-${firstUnanswered.id}`);
+        targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+    });
+
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, currentSectionIndex]);
 
   const handleStartSurvey = () => {
     let storedFlag = false;
@@ -316,24 +352,32 @@ export default function SurveyPage() {
   };
 
   const handleNextSection = () => {
+    if (autoScrollTimerRef.current) {
+      clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
     if (!validateCurrentSection()) return;
     if (currentSectionIndex < sections.length - 1) {
+      setUnansweredIds(new Set());
+      setErrorMessage(null);
       setCurrentSectionIndex((prev) => prev + 1);
-      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
   const handlePrevSection = () => {
+    if (autoScrollTimerRef.current) {
+      clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
     setErrorMessage(null);
     setUnansweredIds(new Set());
     if (currentSectionIndex > 0) {
       setCurrentSectionIndex((prev) => prev - 1);
-      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
+    if (e) e.preventDefault();
     if (isSubmitting) return;
 
     // Extra FE guard: block submission if localStorage flag is already set
@@ -612,7 +656,7 @@ export default function SurveyPage() {
 
         {/* STAGE 2: Section-by-Section Questionnaire */}
         {stage === "survey" && currentSection && (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-4">
             {/* Invisible Honeypot Field (anti-bot trap) */}
             <input
               type="text"
@@ -652,7 +696,10 @@ export default function SurveyPage() {
 
             {/* Current Section Header + Questions */}
             <div key={currentSection.id} className="animate-section-in space-y-4">
-              <div className="paper-card rounded-xl p-4 sm:p-6 border border-stone-300/80">
+              <div
+                id="survey-section-top"
+                className="scroll-mt-20 paper-card rounded-xl p-4 sm:p-6 border border-stone-300/80"
+              >
                 <h2 className="serif-title text-lg sm:text-xl font-bold text-stone-950">
                   {currentSection.title}
                 </h2>
@@ -871,6 +918,7 @@ export default function SurveyPage() {
 
               {currentSectionIndex < sections.length - 1 ? (
                 <button
+                  key="btn-next-section"
                   type="button"
                   onClick={handleNextSection}
                   className="px-6 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto"
@@ -879,7 +927,9 @@ export default function SurveyPage() {
                 </button>
               ) : (
                 <button
-                  type="submit"
+                  key="btn-submit-survey"
+                  type="button"
+                  onClick={handleSubmit}
                   disabled={isSubmitting}
                   className={`px-6 py-2.5 rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto ${
                     isSubmitting
