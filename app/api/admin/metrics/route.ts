@@ -46,6 +46,10 @@ export async function GET(req: NextRequest) {
     const totalAicds = validSubmissions.reduce((acc, s) => acc + s.scores.aicds, 0);
     const avgAicds = totalValid > 0 ? Number((totalAicds / totalValid).toFixed(1)) : 0;
 
+    const totalValidation = validSubmissions.reduce((acc, s) => acc + s.scores.validation, 0);
+    const avgValidation =
+      totalValid > 0 ? Number((totalValidation / totalValid).toFixed(1)) : 0;
+
     const totalAvoidance = validSubmissions.reduce((acc, s) => acc + s.scores.avoidance, 0);
     const avgAvoidance = totalValid > 0 ? Number((totalAvoidance / totalValid).toFixed(1)) : 0;
 
@@ -65,6 +69,7 @@ export async function GET(req: NextRequest) {
         baselineMatchCount,
         baselineMatchPercent: baselinePercent,
         averageAicds: avgAicds,
+        averageValidation: avgValidation,
         averageAvoidance: avgAvoidance,
         averageCollab: avgCollab,
       },

@@ -14,6 +14,7 @@ interface SummaryMetrics {
   baselineMatchCount: number;
   baselineMatchPercent: number;
   averageAicds: number;
+  averageValidation: number;
   averageAvoidance: number;
   averageCollab: number;
 }
@@ -41,6 +42,7 @@ export default function AdminPage() {
     baselineMatchCount: 0,
     baselineMatchPercent: 0,
     averageAicds: 0,
+    averageValidation: 0,
     averageAvoidance: 0,
     averageCollab: 0,
   });
@@ -294,7 +296,7 @@ export default function AdminPage() {
 
   // Authenticated Dashboard
   return (
-    <div className="min-h-screen py-6 sm:py-10 px-3 sm:px-6 lg:px-8 max-w-5xl mx-auto w-full">
+    <div className="min-h-screen py-6 sm:py-10 px-3 sm:px-6 lg:px-8 max-w-6xl mx-auto w-full">
       {/* Header */}
       <header className="border-b border-stone-300 pb-4 mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
@@ -302,7 +304,7 @@ export default function AdminPage() {
             Beyond the Frictionless Persona · Empirical Research
           </span>
           <h1 className="serif-title text-xl sm:text-2xl font-bold text-stone-900">
-            Hypothesis Profiling & Survey Dashboard
+            Hypothesis Profiling &amp; Survey Dashboard
           </h1>
         </div>
 
@@ -341,8 +343,8 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* 3 Header Metrics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-6">
+      {/* 4 Header Metrics Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <div className="paper-card rounded-lg p-4 sm:p-5 border border-stone-200">
           <span className="text-[10px] font-mono uppercase text-stone-500">
             Total Valid Submissions
@@ -359,13 +361,13 @@ export default function AdminPage() {
 
         <div className="paper-card rounded-lg p-4 sm:p-5 border border-stone-200">
           <span className="text-[10px] font-mono uppercase text-stone-500">
-            High Target Match Ratio
+            High Target Match Preview
           </span>
           <div className="text-2xl sm:text-3xl font-bold text-rose-700 mt-1 font-mono">
             {summary.highTargetMatchPercent}%
           </div>
           <span className="text-[10px] text-stone-400 block mt-0.5">
-            High Dependence (≥35) & High Avoidance (≥14)
+            Dependence (≥35) &amp; Avoidance (≥14)
           </span>
         </div>
 
@@ -377,24 +379,45 @@ export default function AdminPage() {
             {summary.averageAicds} <span className="text-sm font-normal text-stone-400">/ 56</span>
           </div>
           <span className="text-[10px] text-stone-400 block mt-0.5">
-            Dependence mean across valid participants
+            Dependence mean across valid users
+          </span>
+        </div>
+
+        <div className="paper-card rounded-lg p-4 sm:p-5 border border-stone-200">
+          <span className="text-[10px] font-mono uppercase text-stone-500">
+            Average Validation (MSPSS)
+          </span>
+          <div className="text-2xl sm:text-3xl font-bold text-stone-900 mt-1 font-mono">
+            {summary.averageValidation}{" "}
+            <span className="text-sm font-normal text-stone-400">/ 28</span>
+          </div>
+          <span className="text-[10px] text-stone-400 block mt-0.5">
+            Emotional validation mean (valid users)
           </span>
         </div>
       </div>
 
-      {/* Summary Report Section: Visual Breakdown of Hypothesis Inclination */}
+      {/* Statistical Note */}
+      <div className="bg-stone-100 border border-stone-300 text-stone-700 text-xs rounded-lg p-3.5 mb-6 leading-relaxed">
+        <strong>Statistical Note:</strong> Profile badges below are informal dashboard previews only.
+        Run formal correlations and multiple linear regressions in SPSS/R using{" "}
+        <strong>continuous composite scores</strong>, testing DUTCH{" "}
+        <strong>Avoiding</strong> (<code>dutch_1–4</code>) and{" "}
+        <strong>Problem Solving</strong> (<code>dutch_5–8</code>) in two separate models.
+      </div>
+
+      {/* Summary Report Section */}
       <div className="paper-card rounded-lg p-4 sm:p-6 border border-stone-200 mb-6 space-y-4">
         <h2 className="serif-title text-sm sm:text-base font-bold text-stone-900">
-          Hypothesis Inclination Breakdown (Profile Distribution)
+          Hypothesis Inclination Breakdown (Informal Preview)
         </h2>
 
         <div className="space-y-3">
-          {/* High Target Match */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-medium text-stone-800">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
-                🔴 High Target Match (Dependence ≥ 35 & Avoidance ≥ 14)
+                🔴 High Target Match (Dependence ≥ 35 &amp; Avoidance ≥ 14)
               </span>
               <span className="font-mono text-stone-900 font-semibold">
                 {summary.highTargetMatchCount} ({summary.highTargetMatchPercent}%)
@@ -408,7 +431,6 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Moderate Match */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-medium text-stone-800">
               <span className="flex items-center gap-1.5">
@@ -427,12 +449,11 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Baseline / Low Match */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-medium text-stone-800">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                🟢 Baseline / Low Match (Low Dependence & Low Avoidance)
+                🟢 Baseline / Low Match (Low Dependence &amp; Low Avoidance)
               </span>
               <span className="font-mono text-stone-900 font-semibold">
                 {summary.baselineMatchCount} ({summary.baselineMatchPercent}%)
@@ -483,7 +504,8 @@ export default function AdminPage() {
               <tr>
                 <th className="p-2.5 sm:p-3">Timestamp</th>
                 <th className="p-2.5 sm:p-3">Hashed User ID</th>
-                <th className="p-2.5 sm:p-3">AICDS Score</th>
+                <th className="p-2.5 sm:p-3">Duration</th>
+                <th className="p-2.5 sm:p-3">AICDS</th>
                 <th className="p-2.5 sm:p-3">Avoidance</th>
                 <th className="p-2.5 sm:p-3">Collab</th>
                 <th className="p-2.5 sm:p-3">Validation</th>
@@ -493,7 +515,7 @@ export default function AdminPage() {
             <tbody className="divide-y divide-stone-200">
               {filteredSubmissions.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-6 text-center text-stone-400 italic text-xs">
+                  <td colSpan={8} className="p-6 text-center text-stone-400 italic text-xs">
                     No survey responses match the criteria.
                   </td>
                 </tr>
@@ -550,6 +572,22 @@ export default function AdminPage() {
                       </td>
                       <td className="p-2.5 sm:p-3 font-mono font-semibold text-stone-900 whitespace-nowrap">
                         {sub.responseId}
+                      </td>
+                      <td className="p-2.5 sm:p-3 font-mono whitespace-nowrap">
+                        {typeof sub.durationSeconds === "number" ? (
+                          <span
+                            className={
+                              sub.isSpeeder
+                                ? "text-amber-700 font-semibold"
+                                : "text-stone-700"
+                            }
+                            title={sub.isSpeeder ? "Completed under 45s (speeder)" : ""}
+                          >
+                            {sub.durationSeconds}s{sub.isSpeeder ? " ⚠️" : ""}
+                          </span>
+                        ) : (
+                          <span className="text-stone-400">—</span>
+                        )}
                       </td>
                       <td className="p-2.5 sm:p-3">
                         <span className="font-mono font-medium">{s.aicds}/56</span>{" "}

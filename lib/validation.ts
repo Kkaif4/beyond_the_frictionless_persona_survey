@@ -10,8 +10,9 @@ export interface ValidationResult {
 const QUESTION_MAP = new Map(standardQuestions.map((q) => [q.id, q]));
 
 /**
- * Strictly validate and sanitize survey answers against the canonical 24-item schema.
- * Prevents partial/empty spam, NoSQL injection, prototype pollution, and out-of-range scores.
+ * Strictly validate and sanitize survey answers against the canonical 29-item schema.
+ * - Optional fields (e.g., demo_gender) skip option-whitelist checks when omitted/blank.
+ * - Enforces age (18-25) and prior AI chatbot experience (blocks "Never" / "0 hours (Never)").
  */
 export function validateSurveyPayload(rawAnswers: unknown): ValidationResult {
   if (!rawAnswers || typeof rawAnswers !== "object" || Array.isArray(rawAnswers)) {
@@ -31,14 +32,16 @@ export function validateSurveyPayload(rawAnswers: unknown): ValidationResult {
       ? input[question.id]
       : undefined;
 
-    if (rawVal === undefined || rawVal === null || rawVal === "") {
+    const isBlank = rawVal === undefined || rawVal === null || rawVal === "";
+
+    if (isBlank) {
       if (question.required) {
         missingQuestions.push(`#${question.order}`);
       }
+      // Early return for blank optional fields so option-whitelist check is skipped cleanly
       continue;
     }
 
-    // Match against the exact allowed option values
     let matchedValue: string | number | undefined;
 
     if (question.scaleMin !== undefined && question.scaleMax !== undefined) {
@@ -79,7 +82,7 @@ export function validateSurveyPayload(rawAnswers: unknown): ValidationResult {
     };
   }
 
-  // Inclusion Criteria Check: 18–25 years old
+  // Inclusion Criteria Check 1: Age 18–25 years old
   const ageValue = sanitized["demo_age"];
   if (ageValue === "Under 18" || ageValue === "Over 25") {
     return {
@@ -90,18 +93,23 @@ export function validateSurveyPayload(rawAnswers: unknown): ValidationResult {
     };
   }
 
-  // Optional attention check pass-through if ever added in DB
-  if (Object.prototype.hasOwnProperty.call(input, "attention_check")) {
-    const attn = input["attention_check"];
-    if (typeof attn === "number" || typeof attn === "string") {
-      sanitized["attention_check"] = attn;
-    }
+  // Inclusion Criteria Check 2: Prior AI chatbot usage experience required
+  if (
+    sanitized["demo_freq"] === "Never" ||
+    sanitized["demo_hours"] === "0 hours (Never)"
+  ) {
+    return {
+      valid: false,
+      status: 422,
+      error:
+        "Eligibility Notice: This study focuses on emerging adults with prior experience using conversational AI chatbots. Thank you for your interest!",
+    };
   }
 
   // Convert null-prototype object to plain object for MongoDB serialization
   const plainSanitized: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(sanitized)) {
-    if (QUESTION_MAP.has(k) || k === "attention_check") {
+    if (QUESTION_MAP.has(k)) {
       plainSanitized[k] = v;
     }
   }
@@ -109,6 +117,39 @@ export function validateSurveyPayload(rawAnswers: unknown): ValidationResult {
   return {
     valid: true,
     sanitizedAnswers: plainSanitized,
+  };
+}
+
+/**
+ * Validate explicit informed consent flag and sanitize survey completion duration (seconds).
+ */
+export function validateConsentAndDuration(body: Record<string, unknown>): {
+  valid: boolean;
+  error?: string;
+  consentAgreed: boolean;
+  durationSeconds: number | null;
+} {
+  if (body?.consentAgreed !== true) {
+    return {
+      valid: false,
+      error: "Informed consent confirmation is required before submitting your responses.",
+      consentAgreed: false,
+      durationSeconds: null,
+    };
+  }
+
+  let durationSeconds: number | null = null;
+  if (typeof body.durationSeconds === "number" && Number.isFinite(body.durationSeconds)) {
+    const rounded = Math.round(body.durationSeconds);
+    if (rounded >= 0 && rounded <= 86400) {
+      durationSeconds = rounded;
+    }
+  }
+
+  return {
+    valid: true,
+    consentAgreed: true,
+    durationSeconds,
   };
 }
 

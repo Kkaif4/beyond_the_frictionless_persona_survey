@@ -8,10 +8,10 @@ export const metadata: Metadata = {
     "Overview, eligibility details, and researcher contact information for the academic survey study.",
 };
 
-const CONTACT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL || "kkaifshaikh.27@gmail.com";
+const CONTACT_EMAIL = (process.env.NEXT_PUBLIC_CONTACT_EMAIL || "").trim();
 const RESEARCHER_NAME =
-  process.env.NEXT_PUBLIC_RESEARCHER_NAME || "Research Study Coordinator (IIT Research Project)";
+  (process.env.NEXT_PUBLIC_RESEARCHER_NAME || "").trim() ||
+  "Research Study Coordinator (IIT Research Project)";
 
 export default function AboutPage() {
   return (
@@ -53,14 +53,18 @@ export default function AboutPage() {
             </h2>
             <ul className="list-disc pl-5 space-y-1.5 text-stone-700">
               <li>
-                <strong>Age Requirement:</strong> Participants must be between <strong>18 and 25 years old</strong>.
+                <strong>Eligibility:</strong> Participants must be between{" "}
+                <strong>18 and 25 years old</strong> and have prior experience using conversational
+                AI chatbots.
               </li>
               <li>
-                <strong>Duration:</strong> 24 multiple-choice questions taking approximately <strong>4 minutes</strong>.
+                <strong>Duration:</strong> 29 items taking approximately{" "}
+                <strong>4–5 minutes</strong> to complete.
               </li>
               <li>
-                <strong>Voluntary Participation:</strong> Participation is completely voluntary; you
-                may exit at any time before submitting without penalty.
+                <strong>Optional &amp; Required Items:</strong> Demographic gender is optional; all
+                research scale items are required to submit, though you may exit at any time before
+                submitting.
               </li>
               <li>
                 <strong>One Response Per Participant:</strong> To maintain statistical integrity,
@@ -75,22 +79,25 @@ export default function AboutPage() {
             </h2>
             <p>
               If you have questions about this study, encounter a technical issue, or wish to learn
-              more about how anonymized findings are used, please reach out:
+              more about how anonymized findings are used, please reach out through the study
+              coordinator channel below:
             </p>
             <div className="bg-stone-50 rounded-lg p-4 border border-stone-200 space-y-1.5 text-xs">
               <div>
                 <span className="text-stone-500 font-medium">Coordinator:</span>{" "}
                 <span className="text-stone-900 font-semibold">{RESEARCHER_NAME}</span>
               </div>
-              <div>
-                <span className="text-stone-500 font-medium">Email:</span>{" "}
-                <a
-                  href={`mailto:${CONTACT_EMAIL}`}
-                  className="text-stone-900 font-mono underline underline-offset-2 hover:text-stone-600"
-                >
-                  {CONTACT_EMAIL}
-                </a>
-              </div>
+              {CONTACT_EMAIL && (
+                <div>
+                  <span className="text-stone-500 font-medium">Email:</span>{" "}
+                  <a
+                    href={`mailto:${CONTACT_EMAIL}`}
+                    className="text-stone-900 font-mono underline underline-offset-2 hover:text-stone-600"
+                  >
+                    {CONTACT_EMAIL}
+                  </a>
+                </div>
+              )}
             </div>
           </section>
         </main>

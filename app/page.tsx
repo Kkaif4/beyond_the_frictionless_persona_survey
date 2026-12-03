@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import { Question, SurveySection } from "@/lib/questions";
-import type { ScaleScores } from "@/lib/scoring";
 import { SiteFooter } from "@/components/SiteFooter";
 
 declare global {
@@ -17,11 +17,11 @@ declare global {
   }
 }
 
-interface ResultSummary {
-  scores: ScaleScores;
-  profileLabel: string;
-  profileColor: "red" | "yellow" | "green" | "gray";
-}
+const STORAGE_KEYS = {
+  ALREADY_SUBMITTED: "already_submitted",
+  COMPLETED_ID: "iit_survey_completed_id",
+  STARTED_AT: "iit_survey_started_at",
+} as const;
 
 function hashString(str: string): string {
   let h1 = 0xdeadbeef;
@@ -69,17 +69,17 @@ export default function SurveyPage() {
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [unansweredIds, setUnansweredIds] = useState<Set<string>>(new Set());
   const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [surveyStartedAt, setSurveyStartedAt] = useState<number | null>(null);
   const [fingerprint, setFingerprint] = useState<string>("");
   const [honeypot, setHoneypot] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completionCode, setCompletionCode] = useState<string>("");
-  const [resultSummary, setResultSummary] = useState<ResultSummary | null>(null);
   const [alreadySubmitted, setAlreadySubmitted] = useState<boolean>(false);
   const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
   const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Build deterministic, zero-PII device signature & check localStorage submission flag
+  // Build deterministic, zero-PII device signature & restore local submission / timer state
   useEffect(() => {
     try {
       const components = [
@@ -98,23 +98,29 @@ export default function SurveyPage() {
     }
 
     try {
-      const isSubmittedFlag = localStorage.getItem("already_submitted") === "true";
-      const prevId = localStorage.getItem("iit_survey_completed_id");
+      const isSubmittedFlag = localStorage.getItem(STORAGE_KEYS.ALREADY_SUBMITTED) === "true";
+      const prevId = localStorage.getItem(STORAGE_KEYS.COMPLETED_ID);
       if (isSubmittedFlag || prevId) {
         setAlreadySubmitted(true);
         if (prevId) {
           setAlreadySubmittedId(prevId);
           setCompletionCode(prevId);
         }
-        const savedSummary = localStorage.getItem("iit_survey_completed_summary");
-        if (savedSummary) {
-          try {
-            setResultSummary(JSON.parse(savedSummary));
-          } catch {
-            // ignore malformed JSON
-          }
-        }
         setStage("success");
+      }
+      // Clean up legacy summary cache if present
+      localStorage.removeItem("iit_survey_completed_summary");
+    } catch {
+      // ignore storage errors
+    }
+
+    try {
+      const savedStart = sessionStorage.getItem(STORAGE_KEYS.STARTED_AT);
+      if (savedStart) {
+        const parsed = Number(savedStart);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          setSurveyStartedAt(parsed);
+        }
       }
     } catch {
       // ignore storage errors
@@ -231,7 +237,7 @@ export default function SurveyPage() {
       const sectionQs = questions.filter((q) => q.sectionId === currentSection.id);
       const currentIdx = sectionQs.findIndex((q) => q.id === questionId);
 
-      // Prefer the next unanswered question after the current one, or any remaining unanswered in section
+      // Prefer the next unanswered required question (or next unanswered overall) after the current item
       const nextQuestion =
         sectionQs.slice(currentIdx + 1).find((q) => updatedAnswers[q.id] === undefined) ||
         sectionQs.find((q) => updatedAnswers[q.id] === undefined);
@@ -261,7 +267,6 @@ export default function SurveyPage() {
       autoScrollTimerRef.current = null;
     }
 
-    // Ensure no premature error/red highlights appear when entering a new section
     setUnansweredIds(new Set());
     setErrorMessage(null);
 
@@ -286,7 +291,7 @@ export default function SurveyPage() {
   const handleStartSurvey = () => {
     let storedFlag = false;
     try {
-      storedFlag = localStorage.getItem("already_submitted") === "true";
+      storedFlag = localStorage.getItem(STORAGE_KEYS.ALREADY_SUBMITTED) === "true";
     } catch {
       // ignore storage errors
     }
@@ -298,7 +303,9 @@ export default function SurveyPage() {
       return;
     }
     if (!ageConfirmed) {
-      setErrorMessage("Please check the box confirming you are between 18 and 25 years old to proceed.");
+      setErrorMessage(
+        "Please check the consent box confirming you are 18–25 years old and agree to participate."
+      );
       return;
     }
     if (loadError) {
@@ -309,6 +316,22 @@ export default function SurveyPage() {
       setErrorMessage("Survey questions are still loading. Please wait a moment and try again.");
       return;
     }
+
+    // Persist survey start timestamp in sessionStorage so refreshes preserve elapsed duration
+    const nowMs = Date.now();
+    try {
+      const existing = sessionStorage.getItem(STORAGE_KEYS.STARTED_AT);
+      if (!existing) {
+        sessionStorage.setItem(STORAGE_KEYS.STARTED_AT, String(nowMs));
+        setSurveyStartedAt(nowMs);
+      } else {
+        const parsed = Number(existing);
+        setSurveyStartedAt(Number.isFinite(parsed) && parsed > 0 ? parsed : nowMs);
+      }
+    } catch {
+      setSurveyStartedAt((prev) => prev || nowMs);
+    }
+
     setErrorMessage(null);
     setStage("survey");
     setCurrentSectionIndex(0);
@@ -327,7 +350,7 @@ export default function SurveyPage() {
     if (unanswered.length > 0) {
       setUnansweredIds(new Set(unanswered.map((q) => q.id)));
       setErrorMessage(
-        `Please answer all highlighted questions in this section before continuing (${unanswered.length} remaining).`
+        `Please answer all required highlighted questions in this section before continuing (${unanswered.length} remaining).`
       );
       const el = document.getElementById(`q-${unanswered[0].id}`);
       if (el) {
@@ -336,15 +359,23 @@ export default function SurveyPage() {
       return false;
     }
 
-    // Early eligibility screening on Part 1
-    if (
-      currentSection?.id === "demo" &&
-      (answers["demo_age"] === "Under 18" || answers["demo_age"] === "Over 25")
-    ) {
-      setErrorMessage(
-        "Eligibility Notice: Thank you for your interest, but this study is restricted to participants aged 18 to 25."
-      );
-      return false;
+    // Early eligibility screening on Part 1 (Age 18–25 & Prior AI chatbot experience)
+    if (currentSection?.id === "demo") {
+      if (answers["demo_age"] === "Under 18" || answers["demo_age"] === "Over 25") {
+        setErrorMessage(
+          "Eligibility Notice: Thank you for your interest, but this study is restricted to participants aged 18 to 25."
+        );
+        return false;
+      }
+      if (
+        answers["demo_freq"] === "Never" ||
+        answers["demo_hours"] === "0 hours (Never)"
+      ) {
+        setErrorMessage(
+          "Eligibility Notice: Thank you for your interest, but this study is restricted to participants with prior experience using conversational AI chatbots."
+        );
+        return false;
+      }
     }
 
     setUnansweredIds(new Set());
@@ -377,13 +408,30 @@ export default function SurveyPage() {
     }
   };
 
+  const getElapsedDurationSeconds = (): number | null => {
+    let startTime = surveyStartedAt;
+    try {
+      const stored = sessionStorage.getItem(STORAGE_KEYS.STARTED_AT);
+      if (stored) {
+        const parsed = Number(stored);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          startTime = parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (!startTime) return null;
+    return Math.max(0, Math.round((Date.now() - startTime) / 1000));
+  };
+
   const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
     if (e) e.preventDefault();
     if (isSubmitting) return;
 
     // Extra FE guard: block submission if localStorage flag is already set
     try {
-      if (alreadySubmitted || localStorage.getItem("already_submitted") === "true") {
+      if (alreadySubmitted || localStorage.getItem(STORAGE_KEYS.ALREADY_SUBMITTED) === "true") {
         setAlreadySubmitted(true);
         setErrorMessage(
           "A response has already been submitted from this device. Only one submission per participant is allowed."
@@ -396,14 +444,14 @@ export default function SurveyPage() {
 
     if (!validateCurrentSection()) return;
 
-    // Final verification across all sections
+    // Final verification across all required questions
     const allUnanswered = questions.filter(
       (q) => q.required && answers[q.id] === undefined
     );
     if (allUnanswered.length > 0) {
       setUnansweredIds(new Set(allUnanswered.map((q) => q.id)));
       setErrorMessage(
-        `Please complete all survey questions before submitting (${allUnanswered.length} item(s) missing).`
+        `Please complete all required survey questions before submitting (${allUnanswered.length} item(s) missing).`
       );
       return;
     }
@@ -422,11 +470,15 @@ export default function SurveyPage() {
         return;
       }
 
+      const durationSeconds = getElapsedDurationSeconds();
+
       const res = await fetch("/api/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           answers,
+          consentAgreed: ageConfirmed,
+          durationSeconds,
           fingerprint,
           recaptchaToken: recaptcha.token,
           _hp: honeypot,
@@ -447,14 +499,14 @@ export default function SurveyPage() {
             : res.status === 403
             ? "Security check failed. Please refresh and try again."
             : res.status === 422
-            ? "You do not meet the 18–25 age requirement for this study."
+            ? "You do not meet the eligibility criteria for this study."
             : res.status >= 500
             ? "A temporary server error occurred. Your answers are preserved—please click Submit again in a few seconds."
             : "Could not submit your response. Please check your answers and try again.";
 
         if (res.status === 429 && data?.error?.includes("Duplicate")) {
           try {
-            localStorage.setItem("already_submitted", "true");
+            localStorage.setItem(STORAGE_KEYS.ALREADY_SUBMITTED, "true");
             setAlreadySubmitted(true);
           } catch {
             // ignore storage errors
@@ -470,18 +522,10 @@ export default function SurveyPage() {
       setCompletionCode(savedId);
       setAlreadySubmitted(true);
       setAlreadySubmittedId(savedId);
-      if (data.resultSummary) {
-        setResultSummary(data.resultSummary);
-      }
       try {
-        localStorage.setItem("already_submitted", "true");
-        localStorage.setItem("iit_survey_completed_id", savedId);
-        if (data.resultSummary) {
-          localStorage.setItem(
-            "iit_survey_completed_summary",
-            JSON.stringify(data.resultSummary)
-          );
-        }
+        localStorage.setItem(STORAGE_KEYS.ALREADY_SUBMITTED, "true");
+        localStorage.setItem(STORAGE_KEYS.COMPLETED_ID, savedId);
+        sessionStorage.removeItem(STORAGE_KEYS.STARTED_AT);
       } catch {
         // ignore storage errors
       }
@@ -496,9 +540,12 @@ export default function SurveyPage() {
     }
   };
 
-  const answeredCount = Object.keys(answers).length;
+  const requiredQuestions = questions.filter((q) => q.required);
+  const answeredRequiredCount = requiredQuestions.filter((q) => answers[q.id] !== undefined).length;
   const progressPercent =
-    questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
+    requiredQuestions.length > 0
+      ? Math.round((answeredRequiredCount / requiredQuestions.length) * 100)
+      : 0;
 
   return (
     <div className="min-h-screen py-4 sm:py-8 px-3 sm:px-6 lg:px-8 max-w-3xl mx-auto w-full flex flex-col justify-between">
@@ -510,10 +557,10 @@ export default function SurveyPage() {
               Research Survey
             </span>
             <h1 className="serif-title text-xl sm:text-2xl font-bold text-stone-900 leading-tight">
-              AI Conversations & Human Relationships
+              AI Conversations &amp; Human Relationships
             </h1>
             <h3 className="serif-title font-bold text-stone-900 leading-tight text-xs sm:text-sm mt-0.5">
-              Understanding how young adults interact with AI companions and handle relationships
+              Understanding how young adults interact with AI chatbots and handle relationships
             </h3>
           </div>
           <div className="flex items-center gap-1.5 text-[11px] font-mono bg-stone-100 text-stone-700 py-0.5 px-2.5 rounded border border-stone-200 self-start sm:self-auto">
@@ -527,10 +574,11 @@ export default function SurveyPage() {
           <section className="paper-card rounded-lg p-5 sm:p-8 mb-6 border border-stone-300">
             <div className="border-b border-stone-200 pb-3 mb-4">
               <h2 className="serif-title text-lg sm:text-xl font-bold text-stone-900">
-                About This Survey & Consent
+                About This Survey &amp; Consent
               </h2>
               <p className="text-xs text-stone-500 mt-0.5">
-                Age: 18–25 years · ~4 minutes to complete · 24 multiple-choice questions
+                Age: 18–25 years (with AI chatbot experience) · ~4–5 minutes ·{" "}
+                {questions.length || 29} questions
               </p>
             </div>
 
@@ -562,22 +610,28 @@ export default function SurveyPage() {
 
             <div className="space-y-3.5 text-xs sm:text-sm text-stone-700 leading-relaxed">
               <p>
-                <strong>Study Overview:</strong> This anonymous survey explores how young adults use
-                conversational AI chatbots (such as ChatGPT, Character.AI, or Replika) and how they
-                communicate and resolve differences in everyday relationships.
+                <strong>Study Overview:</strong> This anonymous academic survey explores how young
+                adults (aged 18–25) interact with conversational AI chatbots (such as ChatGPT,
+                Gemini, Claude, Character.AI, or Replika) and how they handle everyday interpersonal
+                conversations.
               </p>
 
               <div className="bg-stone-50 rounded p-3.5 border border-stone-200 text-xs space-y-1.5 text-stone-600">
                 <div className="font-semibold text-stone-900 text-xs">
-                  Your Privacy & Data Protection:
+                  Voluntary Participation &amp; Privacy:
                 </div>
                 <p>
                   • <strong>No Personal Details:</strong> We do not ask for or store your name,
                   email, phone number, or address.
                 </p>
                 <p>
-                  • <strong>Anonymity:</strong> Your answers are private and mathematically scrambled
-                  to ensure honest, anonymous research data.
+                  • <strong>Optional &amp; Required Items:</strong> Demographic gender is optional
+                  and may be skipped; all research scale items are required to submit, though you
+                  may exit at any time before submitting.
+                </p>
+                <p>
+                  • <strong>Anonymity:</strong> Your responses are private and network verification
+                  is irreversibly scrambled to prevent duplicate entries.
                 </p>
               </div>
 
@@ -593,8 +647,9 @@ export default function SurveyPage() {
                     className="mt-0.5 h-4 w-4 rounded border-stone-300 text-stone-900 focus:ring-stone-500 cursor-pointer flex-shrink-0"
                   />
                   <span className="text-xs text-stone-800 font-medium leading-normal">
-                    I confirm that I am between <strong>18 and 25 years old</strong>, and I consent
-                    to the anonymous use of my responses for academic research and publication.
+                    I confirm that I am between <strong>18 and 25 years old</strong>, have prior
+                    experience using conversational AI chatbots, and consent to the anonymous use of
+                    my responses for academic research and publication.
                   </span>
                 </label>
               </div>
@@ -684,7 +739,7 @@ export default function SurveyPage() {
                   {currentSection.title.replace(/^\d+\.\s*/, "").split("(")[0]}
                 </span>
                 <span className="font-semibold">
-                  {answeredCount}/{questions.length} ({progressPercent}%)
+                  {answeredRequiredCount}/{requiredQuestions.length} ({progressPercent}%)
                 </span>
               </div>
               <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
@@ -705,7 +760,9 @@ export default function SurveyPage() {
                   {currentSection.title}
                 </h2>
                 {currentSection.description && (
-                  <p className="text-xs sm:text-sm text-stone-600 mt-1">{currentSection.description}</p>
+                  <p className="text-xs sm:text-sm text-stone-600 mt-1">
+                    {currentSection.description}
+                  </p>
                 )}
                 {currentSection.prompt && (
                   <div className="mt-3 bg-amber-50/70 p-3 rounded-lg text-xs sm:text-sm font-medium text-stone-900 border-l-4 border-stone-800 leading-relaxed">
@@ -757,7 +814,12 @@ export default function SurveyPage() {
                           >
                             {isAnswered ? "✓ " : ""}Q{qIdx + 1} of {currentSectionQuestions.length}
                           </span>
-                          {isActiveFocus && (
+                          {!q.required && (
+                            <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
+                              Optional
+                            </span>
+                          )}
+                          {isActiveFocus && q.required && (
                             <span className="text-[11px] font-medium text-stone-600">
                               Current Question
                             </span>
@@ -904,7 +966,10 @@ export default function SurveyPage() {
             )}
 
             {/* Bottom Navigation Buttons */}
-            <div id="section-nav-actions" className="scroll-mt-20 flex items-center justify-between gap-3 pt-2 pb-6">
+            <div
+              id="section-nav-actions"
+              className="scroll-mt-20 flex items-center justify-between gap-3 pt-2 pb-6"
+            >
               {currentSectionIndex > 0 ? (
                 <button
                   type="button"
@@ -945,151 +1010,45 @@ export default function SurveyPage() {
           </form>
         )}
 
-        {/* STAGE 3: Completion Modal with Participant Score Summary */}
+        {/* STAGE 3: Neutral Academic Completion & Debriefing Confirmation */}
         {stage === "success" && (
-          <section className="paper-card rounded-lg p-5 sm:p-8 border border-stone-300 space-y-5 my-4 sm:my-6">
-            <div className="text-center space-y-2">
-              <div className="w-12 h-12 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
-                ✓
-              </div>
-
-              <h2 className="serif-title text-xl sm:text-2xl font-bold text-stone-900">
-                Response Recorded Successfully
-              </h2>
-              <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto leading-relaxed">
-                Thank you for participating in this study. Your responses have been saved anonymously, and only one submission per device is allowed.
-              </p>
-
-              {completionCode && (
-                <div className="bg-stone-50 border border-stone-200 rounded p-2.5 max-w-xs mx-auto text-xs font-mono text-stone-700">
-                  <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
-                    Confirmation ID
-                  </span>
-                  <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
-                    {completionCode}
-                  </span>
-                </div>
-              )}
+          <section className="paper-card rounded-lg p-6 sm:p-10 border border-stone-300 space-y-5 my-4 sm:my-6 text-center">
+            <div className="w-12 h-12 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
+              ✓
             </div>
 
-            {/* Participant Personal Score Breakdown */}
-            {resultSummary && (
-              <div className="border-t border-stone-200 pt-5 space-y-4">
-                <div className="text-center">
-                  <h3 className="serif-title text-base sm:text-lg font-bold text-stone-900">
-                    Your Personal Score Summary
-                  </h3>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    Here is a breakdown of your self-reported patterns across the four areas of the survey:
-                  </p>
-                </div>
+            <div className="space-y-2">
+              <h2 className="serif-title text-xl sm:text-2xl font-bold text-stone-900">
+                Thank You for Completing the Study
+              </h2>
+              <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto leading-relaxed">
+                Your anonymous responses have been recorded safely. Thank you for contributing to
+                academic research on conversational AI usage and everyday interpersonal
+                communication.
+              </p>
+            </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* 1. AI Companion Habits */}
-                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-semibold text-stone-800">AI Companion Reliance</span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {resultSummary.scores.aicds} / {resultSummary.scores.maxAicds}
-                      </span>
-                    </div>
-                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-stone-900 h-2 rounded-full"
-                        style={{
-                          width: `${Math.round(
-                            (resultSummary.scores.aicds / resultSummary.scores.maxAicds) * 100
-                          )}%`,
-                        }}
-                      ></div>
-                    </div>
-                    <p className="text-[11px] text-stone-500">
-                      {resultSummary.scores.isHighDependence
-                        ? "High reliance — you frequently turn to AI companions for comfort or routine."
-                        : "Balanced — your AI usage stays within moderate or low reliance."}
-                    </p>
-                  </div>
-
-                  {/* 2. Emotional Support from AI */}
-                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-semibold text-stone-800">AI Emotional Support</span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {resultSummary.scores.validation} / {resultSummary.scores.maxValidation}
-                      </span>
-                    </div>
-                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-stone-700 h-2 rounded-full"
-                        style={{
-                          width: `${Math.round(
-                            (resultSummary.scores.validation / resultSummary.scores.maxValidation) *
-                              100
-                          )}%`,
-                        }}
-                      ></div>
-                    </div>
-                    <p className="text-[11px] text-stone-500">
-                      {resultSummary.scores.isHighValidation
-                        ? "High perceived support — you feel strongly heard and comforted by AI."
-                        : "Moderate/low — you rely less on AI for emotional validation."}
-                    </p>
-                  </div>
-
-                  {/* 3. Conflict Avoidance */}
-                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-semibold text-stone-800">Conflict Avoidance</span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {resultSummary.scores.avoidance} / {resultSummary.scores.maxAvoidance}
-                      </span>
-                    </div>
-                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-amber-600 h-2 rounded-full"
-                        style={{
-                          width: `${Math.round(
-                            (resultSummary.scores.avoidance / resultSummary.scores.maxAvoidance) * 100
-                          )}%`,
-                        }}
-                      ></div>
-                    </div>
-                    <p className="text-[11px] text-stone-500">
-                      {resultSummary.scores.isHighAvoidance
-                        ? "High avoidance — you tend to step back from direct interpersonal friction."
-                        : "Low/moderate avoidance — you do not strongly avoid tough conversations."}
-                    </p>
-                  </div>
-
-                  {/* 4. Collaborative Problem Solving */}
-                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-semibold text-stone-800">Collaborative Resolution</span>
-                      <span className="font-mono font-bold text-stone-900">
-                        {resultSummary.scores.collab} / {resultSummary.scores.maxCollab}
-                      </span>
-                    </div>
-                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-emerald-700 h-2 rounded-full"
-                        style={{
-                          width: `${Math.round(
-                            (resultSummary.scores.collab / resultSummary.scores.maxCollab) * 100
-                          )}%`,
-                        }}
-                      ></div>
-                    </div>
-                    <p className="text-[11px] text-stone-500">
-                      {resultSummary.scores.isLowCollab
-                        ? "Lower collaboration — mutually working through disagreements feels harder right now."
-                        : "Active collaboration — you work with others to find balanced solutions."}
-                    </p>
-                  </div>
-                </div>
+            {completionCode && (
+              <div className="bg-stone-50 border border-stone-200 rounded p-3 max-w-xs mx-auto text-xs font-mono text-stone-700">
+                <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
+                  Confirmation Reference
+                </span>
+                <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
+                  {completionCode}
+                </span>
               </div>
             )}
 
-            <p className="text-center text-[11px] text-stone-400 pt-2">
+            <div className="text-xs text-stone-500 max-w-md mx-auto leading-relaxed pt-1">
+              In accordance with research integrity guidelines, only one submission per participant
+              is accepted. If you have any questions about this study, please visit{" "}
+              <Link href="/about" className="underline text-stone-800 hover:text-stone-950">
+                About &amp; Contact
+              </Link>
+              .
+            </div>
+
+            <p className="text-[11px] text-stone-400 pt-1">
               You may now safely close this browser window or tab.
             </p>
           </section>

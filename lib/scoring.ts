@@ -32,18 +32,24 @@ export interface ScoredSubmission extends ScoredResult {
   submittedAt: string;
   answers: Record<string, any>;
   anonymizedHashSnippet?: string;
+  consentAgreed?: boolean;
+  durationSeconds?: number | null;
+  isSpeeder?: boolean;
 }
 
 /**
- * Calculate psychological scale sums, thresholds, and hypothesis profile badge
- * from a respondent's answer map.
+ * Calculate psychological scale sums, thresholds, and informal dashboard profile badge
+ * from a respondent's answer map. (Admin dashboard use only.)
  */
 export function calculateScores(answers: Record<string, any>): ScoredResult {
-  // 1. Attention Check Filter (if present)
+  // 1. Attention Check Filter: coerce numeric strings cleanly (e.g., "4" -> 4)
+  const attnVal = answers.attention_check;
   const isFailedCheck =
-    answers.attention_check !== undefined &&
-    answers.attention_check !== 4 &&
-    answers.attention_check !== "pass";
+    attnVal !== undefined &&
+    attnVal !== null &&
+    attnVal !== "" &&
+    attnVal !== "pass" &&
+    Number(attnVal) !== 4;
 
   // 2. AICDS (Dependence) Score: Sum 8 questions (Max 56). Threshold: Score >= 35 is High Dependence
   const aicdsItems = [1, 2, 3, 4, 5, 6, 7, 8].map(
@@ -114,6 +120,8 @@ export function calculateScores(answers: Record<string, any>): ScoredResult {
 export function scoreSubmission(record: any): ScoredSubmission {
   const answers = record.answers || {};
   const scored = calculateScores(answers);
+  const durationSeconds =
+    typeof record.durationSeconds === "number" ? record.durationSeconds : null;
 
   return {
     responseId: record.responseId || "RES-ANON",
@@ -123,6 +131,9 @@ export function scoreSubmission(record: any): ScoredSubmission {
     answers,
     anonymizedHashSnippet:
       record.anonymizedHashSnippet || record.ipHashPreview || "••••••••",
+    consentAgreed: Boolean(record.consentAgreed),
+    durationSeconds,
+    isSpeeder: durationSeconds !== null && durationSeconds < 45,
     ...scored,
   };
 }

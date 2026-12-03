@@ -276,27 +276,36 @@
     </header>
 
     <!-- Top Metrics Cards -->
-    <section class="metrics-grid">
+    <section class="metrics-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
       <div class="card">
         <div class="card-label">Total Valid Submissions</div>
         <div class="card-value" id="metricTotalValid">0</div>
         <div class="card-desc" id="metricInvalidNotice">All attention checks passed</div>
       </div>
       <div class="card">
-        <div class="card-label">High Target Match Ratio</div>
+        <div class="card-label">High Target Match Preview</div>
         <div class="card-value" id="metricHighTargetPercent" style="color: #dc2626;">0%</div>
-        <div class="card-desc">High Dependence & High Avoidance</div>
+        <div class="card-desc">High Dependence &amp; High Avoidance</div>
       </div>
       <div class="card">
         <div class="card-label">Average AICDS Score</div>
         <div class="card-value" id="metricAvgAicds">0 / 56</div>
-        <div class="card-desc">Scale mean across all valid respondents</div>
+        <div class="card-desc">Dependence mean across valid users</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Average Validation (MSPSS)</div>
+        <div class="card-value" id="metricAvgValidation">0 / 28</div>
+        <div class="card-desc">Emotional validation mean (valid users)</div>
       </div>
     </section>
 
+    <div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; font-size: 0.78rem; color: #334155; margin-bottom: 20px;">
+      <strong>Statistical Note:</strong> Profile badges below are informal dashboard previews only. Run formal correlations and regressions in SPSS/R using continuous composite scores, testing DUTCH Avoiding (<code>dutch_1–4</code>) and Problem Solving (<code>dutch_5–8</code>) in two separate models.
+    </div>
+
     <!-- Summary Report Section (Visual Breakdown) -->
     <section class="summary-section">
-      <h2 class="summary-title">Hypothesis Inclination Breakdown (Profile Distribution)</h2>
+      <h2 class="summary-title">Hypothesis Inclination Breakdown (Informal Preview)</h2>
       <div class="bars-container">
         <!-- High Target Match -->
         <div class="bar-row">
@@ -352,6 +361,7 @@
             <tr>
               <th>Timestamp</th>
               <th>Hashed User ID</th>
+              <th>Duration</th>
               <th>AICDS Score</th>
               <th>Avoidance Score</th>
               <th>Collab Score</th>
@@ -361,7 +371,7 @@
           </thead>
           <tbody id="submissionsTableBody">
             <tr>
-              <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 32px;">
+              <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 32px;">
                 Loading responses from database...
               </td>
             </tr>
@@ -529,6 +539,7 @@
       document.getElementById('metricTotalValid').textContent = summary.totalValidSubmissions;
       document.getElementById('metricHighTargetPercent').textContent = summary.highTargetMatchPercent + '%';
       document.getElementById('metricAvgAicds').textContent = summary.averageAicds + ' / 56';
+      document.getElementById('metricAvgValidation').textContent = (summary.averageValidation ?? 0) + ' / 28';
 
       if (summary.failedCheckCount > 0) {
         document.getElementById('metricInvalidNotice').textContent = `${summary.failedCheckCount} submission(s) excluded (failed check)`;
@@ -566,7 +577,7 @@
       if (filtered.length === 0) {
         tableBody.innerHTML = `
           <tr>
-            <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 32px;">
+            <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 32px;">
               No matching survey submissions found.
             </td>
           </tr>
@@ -577,6 +588,9 @@
       tableBody.innerHTML = filtered.map(item => {
         const dateStr = item.submittedAt ? new Date(item.submittedAt).toLocaleString() : '—';
         const scores = item.scores || {};
+        const durText = typeof item.durationSeconds === 'number'
+          ? `${item.durationSeconds}s${item.isSpeeder ? ' ⚠️' : ''}`
+          : '—';
 
         let badgeHtml = '';
         if (item.profileBadge === 'HIGH_TARGET_MATCH') {
@@ -597,6 +611,7 @@
           <tr>
             <td style="color: var(--text-muted);">${escapeHtml(dateStr)}</td>
             <td style="font-family: monospace; font-weight: 600;">${escapeHtml(item.responseId)}</td>
+            <td style="font-family: monospace; ${item.isSpeeder ? 'color: #b45309; font-weight: 600;' : ''}">${escapeHtml(durText)}</td>
             <td>
               <span>${Number(scores.aicds) || 0}/56</span>
               <span class="score-sub">(${aicdsTag})</span>

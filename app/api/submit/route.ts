@@ -7,8 +7,11 @@ import {
   hashIntegrity,
   verifyRecaptchaToken,
 } from "@/lib/security";
-import { validateFingerprint, validateSurveyPayload } from "@/lib/validation";
-import { calculateScores } from "@/lib/scoring";
+import {
+  validateConsentAndDuration,
+  validateFingerprint,
+  validateSurveyPayload,
+} from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +68,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Validate fingerprint format
+    // 3. Explicit Informed Consent & Duration Check
+    const consentCheck = validateConsentAndDuration(body || {});
+    if (!consentCheck.valid) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: consentCheck.error || "Informed consent is required.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 4. Validate fingerprint format
     const validFingerprint = validateFingerprint(fingerprint);
     if (!validFingerprint) {
       return NextResponse.json(
@@ -78,7 +93,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Client IP extraction & Rate Limiting (anti-spam flood protection)
+    // 5. Client IP extraction & Rate Limiting (anti-spam flood protection)
     const clientIp = getClientIp(req);
     const rateLimit = await checkRateLimit("submit", clientIp, 3, 15 * 60 * 1000, true);
     if (!rateLimit.allowed) {
@@ -97,7 +112,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 5. Strict schema validation (all 24 questions, allowed ranges/values, age 18-25)
+    // 6. Strict schema validation (29 items, optional gender, age 18-25, non-user exclusion)
     const validation = validateSurveyPayload(answers);
     if (!validation.valid || !validation.sanitizedAnswers) {
       return NextResponse.json(
@@ -109,7 +124,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 6. Google reCAPTCHA v3 Verification
+    // 7. Google reCAPTCHA v3 Verification
     const recaptchaResult = await verifyRecaptchaToken(
       recaptchaToken,
       clientIp,
@@ -127,7 +142,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 7. Ensure indexes and check Anti-Duplication Integrity (SHA-256 Hashed IP + Fingerprint)
+    // 8. Ensure indexes and check Anti-Duplication Integrity (SHA-256 Hashed IP + Fingerprint)
     await ensureIndexes();
     const integrityHash = hashIntegrity(clientIp, validFingerprint);
     const { integrity: integrityCol, responses: responsesCol } = await getCollections();
@@ -144,7 +159,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 8. Atomic record creation with rollback guard to prevent data loss
+    // 9. Atomic record creation with rollback guard to prevent data loss
     const now = new Date();
     await integrityCol.insertOne(
       {
@@ -155,13 +170,15 @@ export async function POST(req: NextRequest) {
     );
 
     const responseId = `RES-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
-    const scored = calculateScores(validation.sanitizedAnswers);
 
     try {
       await responsesCol.insertOne(
         {
           responseId,
           answers: validation.sanitizedAnswers,
+          consentAgreed: true,
+          consentTimestamp: now,
+          durationSeconds: consentCheck.durationSeconds,
           submittedAt: now,
           anonymizedHashSnippet: integrityHash.substring(0, 8),
           recaptchaScore: recaptchaResult.score ?? 1.0,
@@ -176,15 +193,11 @@ export async function POST(req: NextRequest) {
       throw insertError;
     }
 
+    // Return strictly neutral confirmation (no diagnostic scores exposed to participant)
     return NextResponse.json({
       success: true,
       responseId,
-      message: "Your survey response has been recorded safely.",
-      resultSummary: {
-        scores: scored.scores,
-        profileLabel: scored.profileLabel,
-        profileColor: scored.profileColor,
-      },
+      message: "Thank you for completing the study. Your anonymous response has been recorded.",
     });
   } catch (error: any) {
     if (error?.code === 11000) {

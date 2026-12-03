@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCollections } from "@/lib/mongodb";
 import { isValidAdminToken } from "@/lib/security";
+import { calculateScores } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
@@ -36,12 +37,16 @@ export async function GET(req: NextRequest) {
       .sort({ submittedAt: -1, _id: -1 })
       .toArray();
 
-    // Standardized Column Headers for SPSS / R
+    // Standardized Column Headers for SPSS / R (29 battery items + telemetry)
     const questionKeys = [
       "demo_age",
+      "demo_gender",
+      "demo_status",
+      "demo_platform",
+      "demo_purpose",
       "demo_freq",
-      "demo_rel",
       "demo_hours",
+      "demo_rel",
       "aicds_1",
       "aicds_2",
       "aicds_3",
@@ -52,6 +57,7 @@ export async function GET(req: NextRequest) {
       "aicds_8",
       "mspss_1",
       "mspss_2",
+      "attention_check",
       "mspss_3",
       "mspss_4",
       "dutch_1",
@@ -64,15 +70,30 @@ export async function GET(req: NextRequest) {
       "dutch_8",
     ];
 
-    const headers = ["Response_ID", "Submitted_At_UTC", "reCAPTCHA_Score", ...questionKeys];
+    const headers = [
+      "Response_ID",
+      "Submitted_At_UTC",
+      "reCAPTCHA_Score",
+      "consent_agreed",
+      "duration_seconds",
+      "is_failed_check",
+      ...questionKeys,
+    ];
     const csvRows: string[] = [headers.join(",")];
 
     for (const record of responses) {
       const answers = record.answers || {};
+      const scored = calculateScores(answers);
+
       const row = [
         escapeCsvValue(record.responseId || ""),
         escapeCsvValue(record.submittedAt ? new Date(record.submittedAt).toISOString() : ""),
         escapeCsvValue(record.recaptchaScore ?? 1.0),
+        escapeCsvValue(record.consentAgreed ? 1 : 0),
+        escapeCsvValue(
+          typeof record.durationSeconds === "number" ? record.durationSeconds : ""
+        ),
+        escapeCsvValue(scored.isFailedCheck ? 1 : 0),
         ...questionKeys.map((key) => escapeCsvValue(answers[key] ?? "")),
       ];
       csvRows.push(row.join(","));

@@ -1,7 +1,6 @@
 import Link from "next/link";
 
-const CONTACT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL || "kkaifshaikh.27@gmail.com";
+const CONTACT_EMAIL = (process.env.NEXT_PUBLIC_CONTACT_EMAIL || "").trim();
 
 export function SiteFooter() {
   return (
@@ -11,19 +10,23 @@ export function SiteFooter() {
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
         <Link href="/about" className="hover:text-stone-900 underline underline-offset-2">
-          About
+          About &amp; Contact
         </Link>
         <span className="text-stone-300" aria-hidden="true">·</span>
         <Link href="/privacy" className="hover:text-stone-900 underline underline-offset-2">
           Privacy Policy
         </Link>
-        <span className="text-stone-300" aria-hidden="true">·</span>
-        <a
-          href={`mailto:${CONTACT_EMAIL}`}
-          className="hover:text-stone-900 underline underline-offset-2"
-        >
-          Contact: {CONTACT_EMAIL}
-        </a>
+        {CONTACT_EMAIL && (
+          <>
+            <span className="text-stone-300" aria-hidden="true">·</span>
+            <a
+              href={`mailto:${CONTACT_EMAIL}`}
+              className="hover:text-stone-900 underline underline-offset-2"
+            >
+              {CONTACT_EMAIL}
+            </a>
+          </>
+        )}
       </div>
     </footer>
   );

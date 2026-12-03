@@ -25,24 +25,42 @@ export interface SurveySection {
   order: number;
 }
 
+const LIKERT_7_OPTIONS: QuestionOption[] = [
+  { value: 1, label: "1 - Strongly Disagree" },
+  { value: 2, label: "2 - Disagree" },
+  { value: 3, label: "3 - Somewhat Disagree" },
+  { value: 4, label: "4 - Neutral" },
+  { value: 5, label: "5 - Somewhat Agree" },
+  { value: 6, label: "6 - Agree" },
+  { value: 7, label: "7 - Strongly Agree" },
+];
+
+const LIKERT_5_OPTIONS: QuestionOption[] = [
+  { value: 1, label: "1 - Not at all" },
+  { value: 2, label: "2 - Slightly" },
+  { value: 3, label: "3 - Moderately" },
+  { value: 4, label: "4 - Considerably" },
+  { value: 5, label: "5 - Very much" },
+];
+
 export const surveySections: SurveySection[] = [
   {
     id: "demo",
     title: "Part 1: General Background",
-    description: "A few basic questions to understand your background and AI usage.",
+    description: "A few basic questions to understand your background and AI chatbot usage.",
     order: 1,
   },
   {
     id: "aicds",
-    title: "Part 2: Your AI Companion Habits",
-    description: "How you interact with conversational AI chatbots in your daily life.",
+    title: "Part 2: Your AI Chatbot Habits",
+    description: "How you interact with your primary AI chatbot in daily life.",
     order: 2,
   },
   {
     id: "mspss",
     title: "Part 3: Comfort & Emotional Support from AI",
-    description: "How supported or understood you feel when chatting with an AI companion.",
-    prompt: "Think about the AI chatbot or companion you interact with most frequently when answering these questions:",
+    description: "How supported or understood you feel when chatting with your primary AI chatbot.",
+    prompt: "Think about the AI chatbot you use most often when answering these questions:",
     order: 3,
   },
   {
@@ -55,7 +73,7 @@ export const surveySections: SurveySection[] = [
 ];
 
 export const standardQuestions: Question[] = [
-  // SECTION 1: Demographic & Inclusion (4 items)
+  // SECTION 1: Demographic, Screening & Moderators (8 items)
   {
     id: "demo_age",
     sectionId: "demo",
@@ -78,11 +96,76 @@ export const standardQuestions: Question[] = [
     ],
   },
   {
-    id: "demo_freq",
+    id: "demo_gender",
     sectionId: "demo",
     sectionTitle: "Part 1: General Background",
     order: 2,
-    text: "How often do you interact with AI chatbots or companions (e.g., ChatGPT, Character.AI, Replika) for conversation or emotional support?",
+    text: "What is your gender? (Optional)",
+    type: "radio",
+    required: false,
+    options: [
+      { value: "Male", label: "Male" },
+      { value: "Female", label: "Female" },
+      { value: "Non-binary / Other", label: "Non-binary / Other" },
+      { value: "Prefer not to say", label: "Prefer not to say" },
+    ],
+  },
+  {
+    id: "demo_status",
+    sectionId: "demo",
+    sectionTitle: "Part 1: General Background",
+    order: 3,
+    text: "What is your current educational or occupational status?",
+    type: "radio",
+    required: true,
+    options: [
+      { value: "Undergraduate", label: "Undergraduate" },
+      { value: "Postgraduate", label: "Postgraduate" },
+      { value: "Employed", label: "Employed" },
+      { value: "Other", label: "Other" },
+    ],
+  },
+  {
+    id: "demo_platform",
+    sectionId: "demo",
+    sectionTitle: "Part 1: General Background",
+    order: 4,
+    text: "Which AI chatbot platform do you use most frequently?",
+    type: "radio",
+    required: true,
+    options: [
+      { value: "ChatGPT", label: "ChatGPT" },
+      { value: "Gemini", label: "Gemini" },
+      { value: "Claude", label: "Claude" },
+      { value: "Copilot", label: "Copilot" },
+      { value: "Character.AI", label: "Character.AI" },
+      { value: "Replika", label: "Replika" },
+      { value: "Other", label: "Other" },
+    ],
+  },
+  {
+    id: "demo_purpose",
+    sectionId: "demo",
+    sectionTitle: "Part 1: General Background",
+    order: 5,
+    text: "What is your primary purpose for using an AI chatbot?",
+    type: "radio",
+    required: true,
+    options: [
+      { value: "Academic/Work", label: "Academic / Work" },
+      { value: "Information/Problem-Solving", label: "Information / Problem-Solving" },
+      { value: "Personal Advice", label: "Personal Advice" },
+      { value: "Emotional Support/Companionship", label: "Emotional Support / Companionship" },
+      { value: "Entertainment", label: "Entertainment" },
+      { value: "Other", label: "Other" },
+    ],
+  },
+  {
+    id: "demo_freq",
+    sectionId: "demo",
+    sectionTitle: "Part 1: General Background",
+    order: 6,
+    text: "How often do you interact with AI chatbots (e.g., ChatGPT, Gemini, Character.AI, Replika)?",
     type: "radio",
     required: true,
     options: [
@@ -94,26 +177,11 @@ export const standardQuestions: Question[] = [
     ],
   },
   {
-    id: "demo_rel",
-    sectionId: "demo",
-    sectionTitle: "Part 1: General Background",
-    order: 3,
-    text: "Which of the following best describes your relationship status?",
-    type: "radio",
-    required: true,
-    options: [
-      { value: "Single", label: "Single" },
-      { value: "In a committed relationship", label: "In a relationship" },
-      { value: "Married", label: "Married" },
-      { value: "Other", label: "Other" },
-    ],
-  },
-  {
     id: "demo_hours",
     sectionId: "demo",
     sectionTitle: "Part 1: General Background",
-    order: 4,
-    text: "On average, how many hours per week do you spend chatting with an AI companion?",
+    order: 7,
+    text: "On average, how many hours per week do you spend chatting with an AI chatbot?",
     type: "radio",
     required: true,
     options: [
@@ -125,64 +193,90 @@ export const standardQuestions: Question[] = [
       { value: "15+ hours", label: "15+ hours" },
     ],
   },
+  {
+    id: "demo_rel",
+    sectionId: "demo",
+    sectionTitle: "Part 1: General Background",
+    order: 8,
+    text: "Which of the following best describes your relationship status?",
+    type: "radio",
+    required: true,
+    options: [
+      { value: "Single", label: "Single" },
+      { value: "In a committed relationship", label: "In a relationship" },
+      { value: "Married", label: "Married" },
+      { value: "Other", label: "Other" },
+    ],
+  },
 
   // SECTION 2: AICDS (8 items) - 7-point Likert
   ...[
-    "I find myself thinking about my AI companion or chatbot even when I am not interacting with it.",
-    "I feel a strong, irresistible urge to interact with my AI chatbot when I am stressed, anxious, or upset.",
-    "I have attempted to reduce the amount of time I spend talking to my AI companion but have been unsuccessful.",
-    "I feel restless, irritable, or anxious when I am temporarily unable to access my AI companion.",
-    "I frequently spend more time interacting with my AI companion than I initially intended to.",
-    "I increasingly prefer talking to my AI companion over spending time with my real-life friends, family, or partner.",
-    "My reliance on my AI companion has caused friction or problems in my offline human relationships.",
-    "I use my AI companion specifically as a way to escape from real-world problems or numb negative emotions.",
+    "I find myself thinking about my primary AI chatbot even when I am not interacting with it.",
+    "I feel a strong urge to interact with my primary AI chatbot when I am stressed, anxious, or upset.",
+    "I have attempted to reduce the amount of time I spend talking to my primary AI chatbot but have been unsuccessful.",
+    "I feel restless, irritable, or anxious when I am temporarily unable to access my primary AI chatbot.",
+    "I frequently spend more time interacting with my primary AI chatbot than I initially intended to.",
+    "I increasingly prefer talking to my primary AI chatbot over spending time with my real-life friends, family, or partner.",
+    "My reliance on my primary AI chatbot has caused friction or problems in my offline human relationships.",
+    "I use my primary AI chatbot specifically as a way to escape from real-world problems or numb negative emotions.",
   ].map((text, idx) => ({
     id: `aicds_${idx + 1}`,
     sectionId: "aicds",
-    sectionTitle: "Part 2: Your AI Companion Habits",
+    sectionTitle: "Part 2: Your AI Chatbot Habits",
     order: 10 + idx,
     text,
     type: "radio" as const,
     required: true,
     scaleMin: 1,
     scaleMax: 7,
-    options: [
-      { value: 1, label: "1 - Strongly Disagree" },
-      { value: 2, label: "2 - Disagree" },
-      { value: 3, label: "3 - Somewhat Disagree" },
-      { value: 4, label: "4 - Neutral" },
-      { value: 5, label: "5 - Somewhat Agree" },
-      { value: 6, label: "6 - Agree" },
-      { value: 7, label: "7 - Strongly Agree" },
-    ],
+    options: LIKERT_7_OPTIONS,
   })),
 
-  // SECTION 3: Adapted MSPSS (4 items) - 7-point Likert
+  // SECTION 3: Adapted MSPSS (4 items) + Attention Check (1 item) - 7-point Likert
   ...[
-    "My AI companion is always around when I am in need of emotional support.",
-    "I have a safe space to share my deepest joys and sorrows with my AI companion.",
-    "My AI companion is a real and highly effective source of comfort to me.",
-    "I feel that my AI companion genuinely understands and cares about my feelings.",
+    "My primary AI chatbot is always around when I am in need of emotional support.",
+    "I have a safe space to share my deepest joys and sorrows with my primary AI chatbot.",
   ].map((text, idx) => ({
     id: `mspss_${idx + 1}`,
     sectionId: "mspss",
     sectionTitle: "Part 3: Comfort & Emotional Support from AI",
-    sectionPrompt: "Think about the AI chatbot or companion you interact with most frequently when answering these questions:",
+    sectionPrompt: "Think about the AI chatbot you use most often when answering these questions:",
     order: 20 + idx,
     text,
     type: "radio" as const,
     required: true,
     scaleMin: 1,
     scaleMax: 7,
-    options: [
-      { value: 1, label: "1 - Strongly Disagree" },
-      { value: 2, label: "2 - Disagree" },
-      { value: 3, label: "3 - Somewhat Disagree" },
-      { value: 4, label: "4 - Neutral" },
-      { value: 5, label: "5 - Somewhat Agree" },
-      { value: 6, label: "6 - Agree" },
-      { value: 7, label: "7 - Strongly Agree" },
-    ],
+    options: LIKERT_7_OPTIONS,
+  })),
+  {
+    id: "attention_check",
+    sectionId: "mspss",
+    sectionTitle: "Part 3: Comfort & Emotional Support from AI",
+    sectionPrompt: "Think about the AI chatbot you use most often when answering these questions:",
+    order: 22,
+    text: "To confirm you are reading carefully, please select '4 - Neutral' for this statement.",
+    type: "radio",
+    required: true,
+    scaleMin: 1,
+    scaleMax: 7,
+    options: LIKERT_7_OPTIONS,
+  },
+  ...[
+    "My primary AI chatbot is a real and highly effective source of comfort to me.",
+    "I feel that my primary AI chatbot genuinely understands and cares about my feelings.",
+  ].map((text, idx) => ({
+    id: `mspss_${idx + 3}`,
+    sectionId: "mspss",
+    sectionTitle: "Part 3: Comfort & Emotional Support from AI",
+    sectionPrompt: "Think about the AI chatbot you use most often when answering these questions:",
+    order: 23 + idx,
+    text,
+    type: "radio" as const,
+    required: true,
+    scaleMin: 1,
+    scaleMax: 7,
+    options: LIKERT_7_OPTIONS,
   })),
 
   // SECTION 4: DUTCH (8 items) - 5-point Likert
@@ -203,13 +297,7 @@ export const standardQuestions: Question[] = [
     required: true,
     scaleMin: 1,
     scaleMax: 5,
-    options: [
-      { value: 1, label: "1 - Not at all" },
-      { value: 2, label: "2 - Slightly" },
-      { value: 3, label: "3 - Moderately" },
-      { value: 4, label: "4 - Considerably" },
-      { value: 5, label: "5 - Very much" },
-    ],
+    options: LIKERT_5_OPTIONS,
   })),
   // Subscale B: Problem Solving (items 5-8)
   ...[
@@ -228,12 +316,6 @@ export const standardQuestions: Question[] = [
     required: true,
     scaleMin: 1,
     scaleMax: 5,
-    options: [
-      { value: 1, label: "1 - Not at all" },
-      { value: 2, label: "2 - Slightly" },
-      { value: 3, label: "3 - Moderately" },
-      { value: 4, label: "4 - Considerably" },
-      { value: 5, label: "5 - Very much" },
-    ],
+    options: LIKERT_5_OPTIONS,
   })),
 ];
