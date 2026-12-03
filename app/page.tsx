@@ -609,92 +609,180 @@ export default function SurveyPage() {
             />
 
             {/* Sticky Compact Header for Mobile */}
-            <div className="sticky top-0 z-30 bg-[#fcfbf9]/95 backdrop-blur-md py-2 border-b border-stone-200">
-              <div className="flex justify-between items-center text-[11px] font-mono text-stone-600 mb-1">
-                <span className="font-semibold text-stone-800">
+            <div className="sticky top-0 z-30 bg-[#f4f2ee]/95 backdrop-blur-md py-2.5 border-b border-stone-300/80">
+              <div className="flex justify-between items-center text-xs font-mono text-stone-700 mb-1.5">
+                <span className="font-semibold text-stone-900">
                   Part {currentSectionIndex + 1} of {sections.length}:{" "}
                   {currentSection.title.replace(/^\d+\.\s*/, "").split("(")[0]}
                 </span>
-                <span>
+                <span className="font-semibold">
                   {answeredCount}/{questions.length} ({progressPercent}%)
                 </span>
               </div>
-              <div className="w-full bg-stone-200 h-1.5 rounded-full overflow-hidden">
+              <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
                 <div
-                  className="bg-stone-900 h-1.5 transition-all duration-300"
+                  className="bg-stone-900 h-2 transition-all duration-300"
                   style={{ width: `${progressPercent}%` }}
                 ></div>
               </div>
             </div>
 
-            {/* Current Section Card */}
-            <div className="paper-card rounded-lg p-4 sm:p-6 border border-stone-200 space-y-4">
-              <div className="border-b border-stone-200 pb-2.5">
-                <h2 className="serif-title text-base sm:text-lg font-bold text-stone-900">
+            {/* Current Section Header + Questions */}
+            <div key={currentSection.id} className="animate-section-in space-y-4">
+              <div className="paper-card rounded-xl p-4 sm:p-6 border border-stone-300/80">
+                <h2 className="serif-title text-lg sm:text-xl font-bold text-stone-950">
                   {currentSection.title}
                 </h2>
                 {currentSection.description && (
-                  <p className="text-xs text-stone-500 mt-0.5">{currentSection.description}</p>
+                  <p className="text-xs sm:text-sm text-stone-600 mt-1">{currentSection.description}</p>
                 )}
                 {currentSection.prompt && (
-                  <div className="mt-2 bg-stone-50 p-2.5 rounded text-xs font-medium text-stone-800 italic border-l-2 border-stone-400 leading-relaxed">
+                  <div className="mt-3 bg-amber-50/70 p-3 rounded-lg text-xs sm:text-sm font-medium text-stone-900 border-l-4 border-stone-800 leading-relaxed">
                     {currentSection.prompt}
                   </div>
                 )}
               </div>
 
               {/* Questions List for Current Section */}
-              <div className="space-y-3.5">
-                {currentSectionQuestions.map((q) => {
-                  const isAnswered = answers[q.id] !== undefined;
-                  const isMissing = unansweredIds.has(q.id);
-                  const selectedVal = answers[q.id];
+              <div className="space-y-4">
+                {(() => {
+                  const firstUnanswered = currentSectionQuestions.find(
+                    (item) => answers[item.id] === undefined
+                  );
+                  return currentSectionQuestions.map((q, qIdx) => {
+                    const isAnswered = answers[q.id] !== undefined;
+                    const isMissing = unansweredIds.has(q.id);
+                    const isActiveFocus = firstUnanswered?.id === q.id && !isMissing;
+                    const selectedVal = answers[q.id];
+                    const selectedOption = q.options.find((o) => o.value === selectedVal);
 
-                  return (
-                    <fieldset
-                      key={q.id}
-                      id={`q-${q.id}`}
-                      className={`p-3 sm:p-4 rounded-md transition-all border ${
-                        isMissing
-                          ? "bg-rose-50/40 border-rose-400 ring-1 ring-rose-300"
-                          : isAnswered
-                          ? "bg-white border-stone-300"
-                          : "bg-stone-50/70 border-stone-200"
-                      }`}
-                    >
-                      <legend className="text-xs sm:text-sm font-medium text-stone-900 mb-2 float-none w-full leading-snug">
-                        <span className="font-mono text-[10px] sm:text-xs text-stone-400 mr-1.5">
-                          #{q.order}
-                        </span>
-                        {q.text}
-                        {q.required && (
-                          <span className="text-rose-500 ml-1" title="Required">
-                            *
-                          </span>
-                        )}
-                      </legend>
-
-                      {/* Compact Likert Number Track for 1-7 or 1-5 scales */}
-                      {q.scaleMin && q.scaleMax ? (
-                        <div className="space-y-1.5">
-                          <div
-                            className={`grid ${
-                              q.scaleMax === 7
-                                ? "grid-cols-7 gap-1 sm:gap-1.5"
-                                : "grid-cols-5 gap-1.5 sm:gap-2"
+                    return (
+                      <div
+                        key={q.id}
+                        id={`q-${q.id}`}
+                        role="group"
+                        aria-labelledby={`q-label-${q.id}`}
+                        className={`p-4 sm:p-6 rounded-xl transition-all duration-200 bg-white min-w-0 overflow-hidden ${
+                          isMissing
+                            ? "border-2 border-rose-500 ring-2 ring-rose-200 shadow-md"
+                            : isActiveFocus
+                            ? "border-2 border-stone-900 ring-4 ring-stone-900/5 shadow-md"
+                            : isAnswered
+                            ? "border border-emerald-200/90 shadow-sm"
+                            : "border border-stone-200 shadow-sm hover:border-stone-300"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold tracking-wide ${
+                              isMissing
+                                ? "bg-rose-600 text-white"
+                                : isActiveFocus
+                                ? "bg-stone-900 text-white"
+                                : isAnswered
+                                ? "bg-emerald-100 text-emerald-900"
+                                : "bg-stone-100 text-stone-600"
                             }`}
                           >
+                            {isAnswered ? "✓ " : ""}Q{qIdx + 1} of {currentSectionQuestions.length}
+                          </span>
+                          {isActiveFocus && (
+                            <span className="text-[11px] font-medium text-stone-600">
+                              Current Question
+                            </span>
+                          )}
+                          {isMissing && (
+                            <span className="text-[11px] font-semibold text-rose-700">
+                              Required
+                            </span>
+                          )}
+                        </div>
+
+                        <h3
+                          id={`q-label-${q.id}`}
+                          className="text-[15px] sm:text-[17px] font-semibold text-stone-950 mb-4 leading-relaxed break-words"
+                        >
+                          {q.text}
+                          {q.required && (
+                            <span className="text-rose-500 ml-1" title="Required">
+                              *
+                            </span>
+                          )}
+                        </h3>
+
+                        {/* Compact Likert Number Track for 1-7 or 1-5 scales */}
+                        {q.scaleMin && q.scaleMax ? (
+                          <div className="space-y-2">
+                            <div
+                              className={`grid ${
+                                q.scaleMax === 7
+                                  ? "grid-cols-7 gap-1 sm:gap-2"
+                                  : "grid-cols-5 gap-1.5 sm:gap-2.5"
+                              }`}
+                            >
+                              {q.options.map((opt) => {
+                                const selected = selectedVal === opt.value;
+                                return (
+                                  <button
+                                    type="button"
+                                    key={opt.value}
+                                    onClick={() => handleAnswerChange(q.id, opt.value)}
+                                    className={`min-w-0 h-11 sm:h-12 rounded-lg flex items-center justify-center font-mono text-sm sm:text-base font-bold transition-all cursor-pointer select-none active:scale-95 ${
+                                      selected
+                                        ? "bg-stone-900 text-white shadow-md ring-2 ring-stone-900 ring-offset-1"
+                                        : "bg-stone-50 text-stone-800 border border-stone-300 hover:border-stone-600 hover:bg-stone-100"
+                                    }`}
+                                  >
+                                    {opt.value}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Endpoint Labels */}
+                            <div className="flex justify-between items-start gap-2 text-[11px] text-stone-600 pt-0.5">
+                              <span className="font-medium leading-tight">
+                                1 = {q.options[0]?.label.replace(/^\d+\s*-\s*/, "")}
+                              </span>
+                              <span className="font-medium text-right leading-tight">
+                                {q.scaleMax} ={" "}
+                                {q.options[q.options.length - 1]?.label.replace(
+                                  /^\d+\s*-\s*/,
+                                  ""
+                                )}
+                              </span>
+                            </div>
+
+                            {/* Clear Selected Choice Pill */}
+                            <div className="flex justify-center pt-0.5 min-h-[24px]">
+                              {selectedOption ? (
+                                <span className="bg-stone-900 text-white font-semibold text-[11px] px-3 py-0.5 rounded-full">
+                                  Selected: {selectedOption.label}
+                                </span>
+                              ) : (
+                                <span className="text-stone-400 text-[11px] font-mono">
+                                  Tap a number (1–{q.scaleMax})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : q.id === "demo_age" ? (
+                          <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 sm:gap-2">
                             {q.options.map((opt) => {
                               const selected = selectedVal === opt.value;
+                              const isBoundary =
+                                opt.value === "Under 18" || opt.value === "Over 25";
                               return (
                                 <button
                                   type="button"
                                   key={opt.value}
                                   onClick={() => handleAnswerChange(q.id, opt.value)}
-                                  className={`h-10 sm:h-11 rounded flex items-center justify-center font-mono text-xs sm:text-sm transition-all cursor-pointer select-none active:scale-95 ${
+                                  className={`min-w-0 h-10 sm:h-11 rounded-lg text-xs sm:text-sm transition-all font-semibold select-none cursor-pointer active:scale-95 ${
+                                    isBoundary ? "col-span-4 sm:col-span-1" : ""
+                                  } ${
                                     selected
-                                      ? "bg-stone-900 text-white font-bold shadow-sm ring-2 ring-stone-900"
-                                      : "bg-white text-stone-700 border border-stone-300 hover:border-stone-500 hover:bg-stone-50"
+                                      ? "bg-stone-900 text-white shadow-md ring-2 ring-stone-900 ring-offset-1"
+                                      : "bg-stone-50 text-stone-800 border border-stone-300 hover:border-stone-600 hover:bg-stone-100"
                                   }`}
                                 >
                                   {opt.value}
@@ -702,75 +790,36 @@ export default function SurveyPage() {
                               );
                             })}
                           </div>
-
-                          {/* Endpoint Labels & Feedback below track */}
-                          <div className="flex justify-between items-center text-[10px] text-stone-500 pt-0.5 px-0.5">
-                            <span className="truncate max-w-[45%]">
-                              1: {q.options[0]?.label.replace(/^\d+\s*-\s*/, "")}
-                            </span>
-                            {selectedVal ? (
-                              <span className="font-semibold text-stone-900 text-[11px] truncate px-1">
-                                {q.options
-                                  .find((o) => o.value === selectedVal)
-                                  ?.label.replace(/^\d+\s*-\s*/, "")}
-                              </span>
-                            ) : (
-                              <span className="text-stone-300">•</span>
-                            )}
-                            <span className="truncate max-w-[45%] text-right">
-                              {q.scaleMax}:{" "}
-                              {q.options[q.options.length - 1]?.label.replace(
-                                /^\d+\s*-\s*/,
-                                ""
-                              )}
-                            </span>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {q.options.map((opt) => {
+                              const selected = selectedVal === opt.value;
+                              return (
+                                <button
+                                  type="button"
+                                  key={opt.value}
+                                  onClick={() => handleAnswerChange(q.id, opt.value)}
+                                  className={`w-full text-left p-3 rounded-lg text-xs sm:text-sm transition-all font-medium flex items-center justify-between gap-2 border cursor-pointer select-none active:scale-[0.99] ${
+                                    selected
+                                      ? "bg-stone-900 text-white border-stone-900 shadow-md"
+                                      : "bg-stone-50 text-stone-900 border-stone-300 hover:border-stone-600 hover:bg-stone-100"
+                                  }`}
+                                >
+                                  <span className="break-words">{opt.label}</span>
+                                  {selected && (
+                                    <span className="font-mono text-xs font-bold flex-shrink-0">
+                                      ✓
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
-                        </div>
-                      ) : q.id === "demo_age" ? (
-                        <div className="grid grid-cols-5 gap-1.5">
-                          {q.options.map((opt) => {
-                            const selected = selectedVal === opt.value;
-                            return (
-                              <button
-                                type="button"
-                                key={opt.value}
-                                onClick={() => handleAnswerChange(q.id, opt.value)}
-                                className={`h-9 sm:h-10 rounded text-xs transition-all font-medium select-none cursor-pointer ${
-                                  selected
-                                    ? "bg-stone-900 text-white font-bold shadow-sm"
-                                    : "bg-white text-stone-800 border border-stone-300 hover:border-stone-500"
-                                }`}
-                              >
-                                {opt.value}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {q.options.map((opt) => {
-                            const selected = selectedVal === opt.value;
-                            return (
-                              <button
-                                type="button"
-                                key={opt.value}
-                                onClick={() => handleAnswerChange(q.id, opt.value)}
-                                className={`text-left p-2.5 rounded text-xs transition-all font-medium flex items-center justify-between border cursor-pointer select-none ${
-                                  selected
-                                    ? "bg-stone-900 text-white border-stone-900 shadow-sm"
-                                    : "bg-white text-stone-800 border-stone-300 hover:border-stone-500 hover:bg-stone-50"
-                                }`}
-                              >
-                                <span>{opt.label}</span>
-                                {selected && <span className="font-mono text-xs">✓</span>}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </fieldset>
-                  );
-                })}
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
 
