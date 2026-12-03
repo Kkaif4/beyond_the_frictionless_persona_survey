@@ -20,8 +20,9 @@ declare global {
 const CLIENT_OPTIONS = {
   maxPoolSize: 10,
   minPoolSize: 1,
-  serverSelectionTimeoutMS: 5000,
-  socketTimeoutMS: 15000,
+  serverSelectionTimeoutMS: 25000,
+  connectTimeoutMS: 25000,
+  socketTimeoutMS: 30000,
   retryWrites: true,
   w: "majority" as const,
 };

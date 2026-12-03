@@ -223,7 +223,7 @@ export async function verifyRecaptchaToken(
       headers: {
         "content-type": "application/x-www-form-urlencoded",
       },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!res.ok) {
