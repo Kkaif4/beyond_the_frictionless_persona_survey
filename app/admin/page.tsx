@@ -525,7 +525,22 @@ export default function AdminPage() {
                   return (
                     <tr key={sub.responseId} className="hover:bg-stone-50 transition">
                       <td className="p-2.5 sm:p-3 text-stone-600 whitespace-nowrap">
-                        {sub.submittedAt ? new Date(sub.submittedAt).toLocaleDateString() : "—"}
+                        {sub.submittedAt ? (
+                          <div>
+                            <div className="font-medium text-stone-800">
+                              {new Date(sub.submittedAt).toLocaleDateString()}
+                            </div>
+                            <div className="text-[10px] font-mono text-stone-500">
+                              {new Date(sub.submittedAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                second: "2-digit",
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="p-2.5 sm:p-3 font-mono font-semibold text-stone-900 whitespace-nowrap">
                         {sub.responseId}
