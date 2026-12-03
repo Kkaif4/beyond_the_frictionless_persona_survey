@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error:
-            "Device verification failed (missing or invalid browser signature). Please enable JavaScript and refresh the page.",
+            "Device verification failed (missing or invalid browser signature). Please ensure JavaScript is enabled—your answers remain saved—and click Retry Submission.",
         },
         { status: 400 }
       );
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
           success: false,
           error:
             recaptchaResult.error ||
-            "Security verification failed. Please refresh the page and try again.",
+            "Security verification failed. Your answers remain saved—please click Retry Submission.",
         },
         { status: 403 }
       );

@@ -190,7 +190,8 @@ export async function verifyRecaptchaToken(
   if (!token || typeof token !== "string") {
     return {
       success: false,
-      error: "Security verification token is missing. Please refresh the page and try again.",
+      error:
+        "Security verification token is missing. Your answers remain saved—if you use an ad blocker or strict script blocker, pause it for this page and click Retry Submission.",
     };
   }
 
@@ -241,7 +242,7 @@ export async function verifyRecaptchaToken(
       return {
         success: false,
         error:
-          "Automated security check could not verify your browser session. Please refresh the page and submit again.",
+          "Automated security check could not verify your browser session (often caused by strict ad blockers, tracking protection, or an unsupported test host). Your answers are safely saved—please allow verification for this site and click Retry Submission.",
       };
     }
 
@@ -250,7 +251,7 @@ export async function verifyRecaptchaToken(
       console.warn(`reCAPTCHA action mismatch: expected ${expectedAction}, got ${data.action}`);
       return {
         success: false,
-        error: "Security token action mismatch. Please refresh the page and try again.",
+        error: "Security token verification mismatched. Your answers remain saved—please click Retry Submission.",
       };
     }
 

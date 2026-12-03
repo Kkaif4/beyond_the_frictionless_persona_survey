@@ -39,3 +39,9 @@ body {
 .animate-section-in {
   animation: fadeSlideIn 0.24s ease-out forwards;
 }
+
+/* Permitted per Google reCAPTCHA guidelines because inline disclosure text and links appear in the consent flow */
+.grecaptcha-badge {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

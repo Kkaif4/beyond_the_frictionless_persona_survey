@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { SiteFooter } from "@/components/SiteFooter";
+import { ContactForm } from "@/components/ContactForm";
 
 export const metadata: Metadata = {
   title: "About & Contact | AI Conversations & Human Relationships Survey",
@@ -28,7 +29,7 @@ export default function AboutPage() {
           </div>
           <Link
             href="/"
-            className="text-xs font-semibold px-3.5 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 transition"
+            className="min-h-[44px] inline-flex items-center text-xs font-semibold px-4 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 transition"
           >
             ← Back to Survey
           </Link>
@@ -58,8 +59,8 @@ export default function AboutPage() {
                 AI chatbots.
               </li>
               <li>
-                <strong>Duration:</strong> 29 items taking approximately{" "}
-                <strong>4–5 minutes</strong> to complete.
+                <strong>Duration:</strong> 28 required items (plus 1 optional demographic item)
+                taking approximately <strong>4–5 minutes</strong> to complete.
               </li>
               <li>
                 <strong>Optional &amp; Required Items:</strong> Demographic gender is optional; all
@@ -73,31 +74,32 @@ export default function AboutPage() {
             </ul>
           </section>
 
-          <section className="space-y-2.5 border-t border-stone-200 pt-5">
+          <section id="contact-coordinator" className="scroll-mt-6 space-y-2.5 border-t border-stone-200 pt-5">
             <h2 className="serif-title text-base sm:text-lg font-bold text-stone-950">
               Contact Information
             </h2>
             <p>
               If you have questions about this study, encounter a technical issue, or wish to learn
-              more about how anonymized findings are used, please reach out through the study
-              coordinator channel below:
+              more about how anonymized findings are used, please contact the study coordinator
+              below:
             </p>
             <div className="bg-stone-50 rounded-lg p-4 border border-stone-200 space-y-1.5 text-xs">
               <div>
-                <span className="text-stone-500 font-medium">Coordinator:</span>{" "}
+                <span className="text-stone-600 font-medium">Coordinator:</span>{" "}
                 <span className="text-stone-900 font-semibold">{RESEARCHER_NAME}</span>
               </div>
               {CONTACT_EMAIL && (
                 <div>
-                  <span className="text-stone-500 font-medium">Email:</span>{" "}
+                  <span className="text-stone-600 font-medium">Email:</span>{" "}
                   <a
                     href={`mailto:${CONTACT_EMAIL}`}
-                    className="text-stone-900 font-mono underline underline-offset-2 hover:text-stone-600"
+                    className="inline-flex items-center min-h-[32px] text-stone-900 font-mono underline underline-offset-2 hover:text-stone-600"
                   >
                     {CONTACT_EMAIL}
                   </a>
                 </div>
               )}
+              <ContactForm />
             </div>
           </section>
         </main>

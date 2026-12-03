@@ -21,6 +21,7 @@ const STORAGE_KEYS = {
   ALREADY_SUBMITTED: "already_submitted",
   COMPLETED_ID: "iit_survey_completed_id",
   STARTED_AT: "iit_survey_started_at",
+  DRAFT: "iit_survey_draft_v1",
 } as const;
 
 function hashString(str: string): string {
@@ -77,7 +78,10 @@ export default function SurveyPage() {
   const [completionCode, setCompletionCode] = useState<string>("");
   const [alreadySubmitted, setAlreadySubmitted] = useState<boolean>(false);
   const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
+  const [consentHighlight, setConsentHighlight] = useState(false);
   const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasRestoredDraftRef = useRef(false);
+  const consentBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Build deterministic, zero-PII device signature & restore local submission / timer state
   useEffect(() => {
@@ -107,6 +111,27 @@ export default function SurveyPage() {
           setCompletionCode(prevId);
         }
         setStage("success");
+        localStorage.removeItem(STORAGE_KEYS.DRAFT);
+      } else {
+        const rawDraft =
+          localStorage.getItem(STORAGE_KEYS.DRAFT) || sessionStorage.getItem(STORAGE_KEYS.DRAFT);
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft);
+          if (parsedDraft && typeof parsedDraft === "object") {
+            if (parsedDraft.answers && typeof parsedDraft.answers === "object") {
+              setAnswers(parsedDraft.answers);
+            }
+            if (typeof parsedDraft.ageConfirmed === "boolean") {
+              setAgeConfirmed(parsedDraft.ageConfirmed);
+            }
+            if (typeof parsedDraft.currentSectionIndex === "number" && parsedDraft.currentSectionIndex >= 0) {
+              setCurrentSectionIndex(parsedDraft.currentSectionIndex);
+            }
+            if (parsedDraft.stage === "survey" && parsedDraft.ageConfirmed) {
+              setStage("survey");
+            }
+          }
+        }
       }
       // Clean up legacy summary cache if present
       localStorage.removeItem("iit_survey_completed_summary");
@@ -115,7 +140,8 @@ export default function SurveyPage() {
     }
 
     try {
-      const savedStart = sessionStorage.getItem(STORAGE_KEYS.STARTED_AT);
+      const savedStart =
+        sessionStorage.getItem(STORAGE_KEYS.STARTED_AT) || localStorage.getItem(STORAGE_KEYS.STARTED_AT);
       if (savedStart) {
         const parsed = Number(savedStart);
         if (Number.isFinite(parsed) && parsed > 0) {
@@ -125,7 +151,32 @@ export default function SurveyPage() {
     } catch {
       // ignore storage errors
     }
+    hasRestoredDraftRef.current = true;
   }, []);
+
+  // Persist in-progress answers and active section across reloads / interrupted tabs
+  useEffect(() => {
+    if (!hasRestoredDraftRef.current || alreadySubmitted || stage === "success") return;
+    try {
+      const payload = JSON.stringify({
+        stage,
+        currentSectionIndex,
+        ageConfirmed,
+        answers,
+      });
+      localStorage.setItem(STORAGE_KEYS.DRAFT, payload);
+      sessionStorage.setItem(STORAGE_KEYS.DRAFT, payload);
+    } catch {
+      // ignore storage errors
+    }
+  }, [stage, currentSectionIndex, ageConfirmed, answers, alreadySubmitted]);
+
+  // Clamp restored section index safely once sections load from API
+  useEffect(() => {
+    if (sections.length > 0 && currentSectionIndex >= sections.length) {
+      setCurrentSectionIndex(sections.length - 1);
+    }
+  }, [sections.length, currentSectionIndex]);
 
   const fetchQuestions = useCallback(async () => {
     setIsLoadingQuestions(true);
@@ -171,14 +222,40 @@ export default function SurveyPage() {
       };
     }
 
-    if (typeof window === "undefined" || !window.grecaptcha) {
+    if (typeof window === "undefined") {
+      return { token: null, error: "Browser environment unavailable." };
+    }
+
+    if (!window.grecaptcha) {
+      // Attempt in-place script load once in case user paused an ad-blocker before clicking Retry
+      await new Promise<void>((resolve) => {
+        const existing = document.querySelector<HTMLScriptElement>(
+          'script[src*="google.com/recaptcha/api.js"]'
+        );
+        if (!existing) {
+          const s = document.createElement("script");
+          s.src = `https://www.google.com/recaptcha/api.js?render=${siteKey}`;
+          s.async = true;
+          document.head.appendChild(s);
+        }
+        const t0 = Date.now();
+        const iv = setInterval(() => {
+          if (window.grecaptcha || Date.now() - t0 > 3000) {
+            clearInterval(iv);
+            resolve();
+          }
+        }, 120);
+      });
+    }
+
+    if (!window.grecaptcha) {
       if (process.env.NODE_ENV === "development") {
         return { token: "DEV_BYPASS" };
       }
       return {
         token: null,
         error:
-          "Security verification (reCAPTCHA) could not load. Please check your internet connection or disable strict ad-blockers for this page, then try again.",
+          "Security verification (reCAPTCHA) could not load, often due to an ad blocker or strict script protection. Your answers remain saved—please pause blockers for this page and click Retry Submission.",
       };
     }
 
@@ -212,7 +289,7 @@ export default function SurveyPage() {
       return {
         token: null,
         error:
-          "Security check failed to complete. Please refresh the page or check your browser settings and try submitting again.",
+          "Security check failed to complete. Your answers remain safely saved—please check your connection or blocker settings and click Retry Submission.",
       };
     }
   };
@@ -303,9 +380,11 @@ export default function SurveyPage() {
       return;
     }
     if (!ageConfirmed) {
+      setConsentHighlight(true);
       setErrorMessage(
-        "Please check the consent box confirming you are 18–25 years old and agree to participate."
+        "Please tick the consent confirmation box above before beginning the survey."
       );
+      consentBoxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (loadError) {
@@ -317,12 +396,14 @@ export default function SurveyPage() {
       return;
     }
 
-    // Persist survey start timestamp in sessionStorage so refreshes preserve elapsed duration
+    // Persist survey start timestamp so refreshes preserve elapsed duration
     const nowMs = Date.now();
     try {
-      const existing = sessionStorage.getItem(STORAGE_KEYS.STARTED_AT);
+      const existing =
+        sessionStorage.getItem(STORAGE_KEYS.STARTED_AT) || localStorage.getItem(STORAGE_KEYS.STARTED_AT);
       if (!existing) {
         sessionStorage.setItem(STORAGE_KEYS.STARTED_AT, String(nowMs));
+        localStorage.setItem(STORAGE_KEYS.STARTED_AT, String(nowMs));
         setSurveyStartedAt(nowMs);
       } else {
         const parsed = Number(existing);
@@ -464,7 +545,7 @@ export default function SurveyPage() {
       if (!recaptcha.token) {
         setErrorMessage(
           recaptcha.error ||
-            "Security verification failed. Please refresh the page and try again."
+            "Security verification failed. Your answers remain saved—please click Retry Submission."
         );
         setIsSubmitting(false);
         return;
@@ -497,7 +578,7 @@ export default function SurveyPage() {
           res.status === 429
             ? "Submission limit reached or duplicate entry detected. Please only submit once."
             : res.status === 403
-            ? "Security check failed. Please refresh and try again."
+            ? "Security check could not verify your session. Your answers remain safely saved—please click Retry Submission."
             : res.status === 422
             ? "You do not meet the eligibility criteria for this study."
             : res.status >= 500
@@ -525,6 +606,9 @@ export default function SurveyPage() {
       try {
         localStorage.setItem(STORAGE_KEYS.ALREADY_SUBMITTED, "true");
         localStorage.setItem(STORAGE_KEYS.COMPLETED_ID, savedId);
+        localStorage.removeItem(STORAGE_KEYS.DRAFT);
+        localStorage.removeItem(STORAGE_KEYS.STARTED_AT);
+        sessionStorage.removeItem(STORAGE_KEYS.DRAFT);
         sessionStorage.removeItem(STORAGE_KEYS.STARTED_AT);
       } catch {
         // ignore storage errors
@@ -541,6 +625,7 @@ export default function SurveyPage() {
   };
 
   const requiredQuestions = questions.filter((q) => q.required);
+  const optionalQuestionsCount = Math.max(0, questions.length - requiredQuestions.length);
   const answeredRequiredCount = requiredQuestions.filter((q) => answers[q.id] !== undefined).length;
   const progressPercent =
     requiredQuestions.length > 0
@@ -548,15 +633,15 @@ export default function SurveyPage() {
       : 0;
 
   return (
-    <div className="min-h-screen py-4 sm:py-8 px-3 sm:px-6 lg:px-8 max-w-3xl mx-auto w-full flex flex-col justify-between">
+    <div className="min-h-screen py-2.5 sm:py-8 px-2.5 sm:px-6 lg:px-8 max-w-3xl mx-auto w-full flex flex-col justify-between">
       <div>
         {/* Academic Header */}
-        <header className="border-b border-stone-300 pb-3 sm:pb-5 mb-4 sm:mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-4">
+        <header className="border-b border-stone-300 pb-2.5 sm:pb-5 mb-3 sm:mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-4">
           <div>
             <span className="text-[10px] sm:text-xs uppercase tracking-widest font-semibold text-stone-500">
               Research Survey
             </span>
-            <h1 className="serif-title text-xl sm:text-2xl font-bold text-stone-900 leading-tight">
+            <h1 className="serif-title text-lg sm:text-2xl font-bold text-stone-900 leading-tight">
               AI Conversations &amp; Human Relationships
             </h1>
             <h3 className="serif-title font-bold text-stone-900 leading-tight text-xs sm:text-sm mt-0.5">
@@ -571,19 +656,23 @@ export default function SurveyPage() {
 
         {/* STAGE 1: Informed Consent & Inclusion */}
         {stage === "consent" && (
-          <section className="paper-card rounded-lg p-5 sm:p-8 mb-6 border border-stone-300">
-            <div className="border-b border-stone-200 pb-3 mb-4">
-              <h2 className="serif-title text-lg sm:text-xl font-bold text-stone-900">
+          <section className="paper-card rounded-lg p-3.5 sm:p-8 mb-4 sm:mb-6 border border-stone-300">
+            <div className="border-b border-stone-200 pb-2 sm:pb-3 mb-2.5 sm:mb-4">
+              <h2 className="serif-title text-base sm:text-xl font-bold text-stone-900">
                 About This Survey &amp; Consent
               </h2>
-              <p className="text-xs text-stone-500 mt-0.5">
+              <p className="text-xs text-stone-600 mt-0.5">
                 Age: 18–25 years (with AI chatbot experience) · ~4–5 minutes ·{" "}
-                {questions.length || 29} questions
+                {questions.length > 0
+                  ? optionalQuestionsCount > 0
+                    ? `${requiredQuestions.length} required + ${optionalQuestionsCount} optional`
+                    : `${requiredQuestions.length} questions`
+                  : "28 required + 1 optional"}
               </p>
             </div>
 
             {alreadySubmitted && (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded p-3.5 mb-4">
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded p-3.5 mb-3">
                 <strong>Thank you!</strong> You have already completed this survey from this device
                 {alreadySubmittedId ? (
                   <>
@@ -596,19 +685,19 @@ export default function SurveyPage() {
             )}
 
             {loadError && (
-              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-3 mb-4 flex items-center justify-between gap-2">
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-3 mb-3 flex items-center justify-between gap-2">
                 <span>{loadError}</span>
                 <button
                   type="button"
                   onClick={fetchQuestions}
-                  className="px-3 py-1 bg-rose-800 text-white rounded font-semibold hover:bg-rose-700 cursor-pointer flex-shrink-0"
+                  className="min-h-[44px] px-4 py-2 bg-rose-800 text-white rounded font-semibold hover:bg-rose-700 cursor-pointer flex-shrink-0"
                 >
                   Retry
                 </button>
               </div>
             )}
 
-            <div className="space-y-3.5 text-xs sm:text-sm text-stone-700 leading-relaxed">
+            <div className="space-y-2.5 sm:space-y-3.5 text-xs sm:text-sm text-stone-700 leading-snug sm:leading-relaxed">
               <p>
                 <strong>Study Overview:</strong> This anonymous academic survey explores how young
                 adults (aged 18–25) interact with conversational AI chatbots (such as ChatGPT,
@@ -616,7 +705,7 @@ export default function SurveyPage() {
                 conversations.
               </p>
 
-              <div className="bg-stone-50 rounded p-3.5 border border-stone-200 text-xs space-y-1.5 text-stone-600">
+              <div className="bg-stone-50 rounded p-2.5 sm:p-3.5 border border-stone-200 text-xs space-y-1 sm:space-y-1.5 text-stone-700">
                 <div className="font-semibold text-stone-900 text-xs">
                   Voluntary Participation &amp; Privacy:
                 </div>
@@ -630,21 +719,28 @@ export default function SurveyPage() {
                   may exit at any time before submitting.
                 </p>
                 <p>
-                  • <strong>Anonymity:</strong> Your responses are private and network verification
-                  is irreversibly scrambled to prevent duplicate entries.
+                  • <strong>Anonymity:</strong> Your answers stay private, and your network check uses
+                  an anonymous one-way code (never storing your IP address) to prevent duplicate entries.
                 </p>
               </div>
 
-              <div className="pt-1">
-                <label className="flex items-start gap-2.5 cursor-pointer select-none bg-stone-50 p-3 rounded border border-stone-200 hover:border-stone-400 transition">
+              <div ref={consentBoxRef} className="pt-0.5 sm:pt-1">
+                <label
+                  className={`flex items-start gap-3 cursor-pointer select-none bg-stone-50 p-3 sm:p-3.5 min-h-[48px] rounded border transition ${
+                    consentHighlight && !ageConfirmed
+                      ? "border-rose-500 ring-2 ring-rose-200"
+                      : "border-stone-200 hover:border-stone-400"
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={ageConfirmed}
                     onChange={(e) => {
                       setAgeConfirmed(e.target.checked);
+                      if (e.target.checked) setConsentHighlight(false);
                       setErrorMessage(null);
                     }}
-                    className="mt-0.5 h-4 w-4 rounded border-stone-300 text-stone-900 focus:ring-stone-500 cursor-pointer flex-shrink-0"
+                    className="mt-0.5 h-6 w-6 rounded border-stone-400 text-stone-900 focus:ring-stone-500 cursor-pointer flex-shrink-0"
                   />
                   <span className="text-xs text-stone-800 font-medium leading-normal">
                     I confirm that I am between <strong>18 and 25 years old</strong>, have prior
@@ -655,18 +751,18 @@ export default function SurveyPage() {
               </div>
 
               {/* Google reCAPTCHA v3 Security Badge & Terms */}
-              <div className="pt-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-mono text-stone-500">
+              <div className="pt-1 sm:pt-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-mono text-stone-600">
                   <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                   <span>Protected by Google reCAPTCHA v3</span>
                 </div>
-                <p className="text-[10px] text-stone-400 mt-0.5 leading-tight">
+                <p className="text-[11px] text-stone-600 mt-0.5 leading-snug">
                   This site is protected by reCAPTCHA and the Google{" "}
                   <a
                     href="https://policies.google.com/privacy"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="underline hover:text-stone-600"
+                    className="underline text-stone-700 hover:text-stone-950"
                   >
                     Privacy Policy
                   </a>{" "}
@@ -675,7 +771,7 @@ export default function SurveyPage() {
                     href="https://policies.google.com/terms"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="underline hover:text-stone-600"
+                    className="underline text-stone-700 hover:text-stone-950"
                   >
                     Terms of Service
                   </a>{" "}
@@ -686,21 +782,24 @@ export default function SurveyPage() {
               {errorMessage && (
                 <div
                   role="alert"
-                  className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-2.5 mt-2"
+                  className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-2.5 mt-1.5"
                 >
                   {errorMessage}
                 </div>
               )}
 
-              <div className="pt-2">
+              <div className="pt-1 sm:pt-2">
                 <button
                   type="button"
                   onClick={handleStartSurvey}
-                  disabled={!ageConfirmed || isLoadingQuestions || alreadySubmitted}
-                  className={`w-full py-3 text-sm font-semibold rounded-md shadow-sm transition-all ${
-                    ageConfirmed && !isLoadingQuestions && !alreadySubmitted
+                  disabled={isLoadingQuestions || alreadySubmitted}
+                  aria-disabled={!ageConfirmed || isLoadingQuestions || alreadySubmitted}
+                  className={`w-full min-h-[44px] py-2.5 sm:py-3 text-sm font-semibold rounded-md shadow-sm transition-all ${
+                    isLoadingQuestions || alreadySubmitted
+                      ? "bg-stone-200 text-stone-600 cursor-not-allowed"
+                      : ageConfirmed
                       ? "bg-stone-900 text-white hover:bg-stone-800 cursor-pointer active:scale-[0.99]"
-                      : "bg-stone-200 text-stone-400 cursor-not-allowed"
+                      : "bg-stone-200 text-stone-700 hover:bg-stone-300 cursor-pointer"
                   }`}
                 >
                   {isLoadingQuestions ? "Loading Survey Questions..." : "Begin Survey →"}
@@ -733,13 +832,16 @@ export default function SurveyPage() {
 
             {/* Sticky Compact Header for Mobile */}
             <div className="sticky top-0 z-30 bg-[#f4f2ee]/95 backdrop-blur-md py-2.5 border-b border-stone-300/80">
-              <div className="flex justify-between items-center text-xs font-mono text-stone-700 mb-1.5">
+              <div className="flex justify-between items-center text-xs font-mono text-stone-700 mb-1.5 gap-2">
                 <span className="font-semibold text-stone-900">
-                  Part {currentSectionIndex + 1} of {sections.length}:{" "}
-                  {currentSection.title.replace(/^\d+\.\s*/, "").split("(")[0]}
+                  Part {currentSectionIndex + 1} of {sections.length} ·{" "}
+                  {currentSection.title
+                    .replace(/^(?:Part\s*\d+\s*:\s*|\d+\.\s*)/i, "")
+                    .split("(")[0]
+                    .trim()}
                 </span>
-                <span className="font-semibold">
-                  {answeredRequiredCount}/{requiredQuestions.length} ({progressPercent}%)
+                <span className="font-semibold flex-shrink-0">
+                  {answeredRequiredCount}/{requiredQuestions.length} required ({progressPercent}%)
                 </span>
               </div>
               <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
@@ -872,10 +974,17 @@ export default function SurveyPage() {
                               })}
                             </div>
 
-                            {/* Endpoint Labels */}
-                            <div className="flex justify-between items-start gap-2 text-[11px] text-stone-600 pt-0.5">
+                            {/* Endpoint & Midpoint Labels */}
+                            <div className="grid grid-cols-3 items-start gap-1.5 text-[11px] text-stone-600 pt-0.5">
                               <span className="font-medium leading-tight">
                                 1 = {q.options[0]?.label.replace(/^\d+\s*-\s*/, "")}
+                              </span>
+                              <span className="font-medium text-center leading-tight text-stone-700">
+                                {q.options.length % 2 === 1
+                                  ? `${q.options[Math.floor(q.options.length / 2)]?.value} = ${q.options[
+                                      Math.floor(q.options.length / 2)
+                                    ]?.label.replace(/^\d+\s*-\s*/, "")}`
+                                  : ""}
                               </span>
                               <span className="font-medium text-right leading-tight">
                                 {q.scaleMax} ={" "}
@@ -893,14 +1002,14 @@ export default function SurveyPage() {
                                   Selected: {selectedOption.label}
                                 </span>
                               ) : (
-                                <span className="text-stone-400 text-[11px] font-mono">
+                                <span className="text-stone-500 text-[11px] font-mono">
                                   Tap a number (1–{q.scaleMax})
                                 </span>
                               )}
                             </div>
                           </div>
                         ) : q.id === "demo_age" ? (
-                          <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 sm:gap-2">
+                          <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 sm:gap-2.5">
                             {q.options.map((opt) => {
                               const selected = selectedVal === opt.value;
                               const isBoundary =
@@ -910,7 +1019,7 @@ export default function SurveyPage() {
                                   type="button"
                                   key={opt.value}
                                   onClick={() => handleAnswerChange(q.id, opt.value)}
-                                  className={`min-w-0 h-10 sm:h-11 rounded-lg text-xs sm:text-sm transition-all font-semibold select-none cursor-pointer active:scale-95 ${
+                                  className={`min-w-0 min-h-[44px] sm:min-h-[48px] py-2 rounded-lg text-xs sm:text-sm transition-all font-semibold select-none cursor-pointer active:scale-95 ${
                                     isBoundary ? "col-span-4 sm:col-span-1" : ""
                                   } ${
                                     selected
@@ -924,7 +1033,7 @@ export default function SurveyPage() {
                             })}
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             {q.options.map((opt) => {
                               const selected = selectedVal === opt.value;
                               return (
@@ -932,7 +1041,7 @@ export default function SurveyPage() {
                                   type="button"
                                   key={opt.value}
                                   onClick={() => handleAnswerChange(q.id, opt.value)}
-                                  className={`w-full text-left p-3 rounded-lg text-xs sm:text-sm transition-all font-medium flex items-center justify-between gap-2 border cursor-pointer select-none active:scale-[0.99] ${
+                                  className={`w-full min-h-[44px] sm:min-h-[48px] text-left px-3.5 py-2.5 rounded-lg text-xs sm:text-sm transition-all font-medium flex items-center justify-between gap-2 border cursor-pointer select-none active:scale-[0.99] ${
                                     selected
                                       ? "bg-stone-900 text-white border-stone-900 shadow-md"
                                       : "bg-stone-50 text-stone-900 border-stone-300 hover:border-stone-600 hover:bg-stone-100"
@@ -959,9 +1068,23 @@ export default function SurveyPage() {
             {errorMessage && (
               <div
                 role="alert"
-                className="bg-rose-50 border border-rose-300 text-rose-800 text-xs rounded p-3 leading-relaxed"
+                className="bg-rose-50 border border-rose-300 text-rose-900 text-xs rounded-lg p-3.5 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
-                <strong>Error:</strong> {errorMessage}
+                <div>
+                  <strong>Error:</strong> {errorMessage}
+                </div>
+                {currentSectionIndex === sections.length - 1 &&
+                  unansweredIds.size === 0 &&
+                  !errorMessage.startsWith("Eligibility Notice") && (
+                    <button
+                      type="button"
+                      onClick={() => handleSubmit()}
+                      disabled={isSubmitting}
+                      className="min-h-[44px] px-4 py-2 rounded bg-rose-800 hover:bg-rose-700 text-white font-semibold text-xs whitespace-nowrap cursor-pointer flex-shrink-0"
+                    >
+                      {isSubmitting ? "Retrying..." : "Retry Submission"}
+                    </button>
+                  )}
               </div>
             )}
 
@@ -974,7 +1097,7 @@ export default function SurveyPage() {
                 <button
                   type="button"
                   onClick={handlePrevSection}
-                  className="px-4 py-2.5 border border-stone-300 rounded text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 active:scale-95 transition cursor-pointer"
+                  className="min-h-[44px] min-w-[88px] px-4 py-2.5 border border-stone-300 rounded text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 active:scale-95 transition cursor-pointer"
                 >
                   ← Back
                 </button>
@@ -987,7 +1110,7 @@ export default function SurveyPage() {
                   key="btn-next-section"
                   type="button"
                   onClick={handleNextSection}
-                  className="px-6 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto"
+                  className="min-h-[44px] px-6 py-2.5 bg-stone-900 hover:bg-stone-800 text-white rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto"
                 >
                   Continue to Part {currentSectionIndex + 2} →
                 </button>
@@ -997,7 +1120,7 @@ export default function SurveyPage() {
                   type="button"
                   onClick={handleSubmit}
                   disabled={isSubmitting}
-                  className={`px-6 py-2.5 rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto ${
+                  className={`min-h-[44px] px-6 py-2.5 rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto ${
                     isSubmitting
                       ? "bg-stone-400 text-white cursor-wait"
                       : "bg-emerald-800 hover:bg-emerald-700 text-white"

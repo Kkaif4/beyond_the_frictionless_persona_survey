@@ -25,7 +25,7 @@ export default function PrivacyPage() {
           </div>
           <Link
             href="/"
-            className="text-xs font-semibold px-3.5 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 transition"
+            className="min-h-[44px] inline-flex items-center text-xs font-semibold px-4 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 transition"
           >
             ← Back to Survey
           </Link>
@@ -67,22 +67,26 @@ export default function PrivacyPage() {
               academic research and statistical publication.{" "}
               {CONTACT_EMAIL ? (
                 <>
-                  For privacy inquiries, contact{" "}
+                  For privacy inquiries, email{" "}
                   <a
                     href={`mailto:${CONTACT_EMAIL}`}
                     className="font-mono underline underline-offset-2 text-stone-900"
                   >
                     {CONTACT_EMAIL}
-                  </a>
+                  </a>{" "}
+                  or send a message directly via the{" "}
+                  <Link href="/about#contact-coordinator" className="underline text-stone-900">
+                    Study Coordinator Inquiry form
+                  </Link>
                   .
                 </>
               ) : (
                 <>
-                  For privacy inquiries, please see the{" "}
-                  <Link href="/about" className="underline text-stone-900">
-                    About &amp; Contact
-                  </Link>{" "}
-                  page.
+                  For privacy inquiries, send a message directly to the researcher via the{" "}
+                  <Link href="/about#contact-coordinator" className="underline text-stone-900">
+                    Study Coordinator Inquiry form
+                  </Link>
+                  .
                 </>
               )}
             </p>
