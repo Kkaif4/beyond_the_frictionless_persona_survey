@@ -1,117 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCollections } from "@/lib/mongodb";
 import { isValidAdminToken } from "@/lib/security";
+import { scoreSubmission } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
-
-export interface ScoredSubmission {
-  responseId: string;
-  submittedAt: string;
-  answers: Record<string, any>;
-  anonymizedHashSnippet?: string;
-  isFailedCheck: boolean;
-  scores: {
-    aicds: number;
-    maxAicds: number;
-    isHighDependence: boolean;
-    validation: number;
-    maxValidation: number;
-    isHighValidation: boolean;
-    avoidance: number;
-    maxAvoidance: number;
-    isHighAvoidance: boolean;
-    collab: number;
-    maxCollab: number;
-    isLowCollab: boolean;
-  };
-  profileBadge: "HIGH_TARGET_MATCH" | "MODERATE_MATCH" | "BASELINE_LOW_MATCH" | "INVALID";
-  profileLabel: string;
-  profileColor: "red" | "yellow" | "green" | "gray";
-}
-
-function scoreSubmission(record: any): ScoredSubmission {
-  const answers = record.answers || {};
-
-  // 1. Attention Check Filter (Flag if failed)
-  const isFailedCheck =
-    answers.attention_check !== undefined &&
-    answers.attention_check !== 4 &&
-    answers.attention_check !== "pass";
-
-  // 2. AICDS (Dependence) Score: Sum 8 questions (Max 56). Threshold: Score >= 35 is High Dependence
-  const aicdsItems = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => Number(answers[`aicds_${i}`]) || 0);
-  const aicdsScore = aicdsItems.reduce((a, b) => a + b, 0);
-  const isHighDependence = aicdsScore >= 35;
-
-  // 3. Validation Score: Sum 4 MSPSS items (Max 28). Threshold: Score >= 18 is High Validation
-  const mspssItems = [1, 2, 3, 4].map((i) => Number(answers[`mspss_${i}`]) || 0);
-  const validationScore = mspssItems.reduce((a, b) => a + b, 0);
-  const isHighValidation = validationScore >= 18;
-
-  // 4. DUTCH Avoidance Score: Sum 4 avoidance items (Max 20). Threshold: Score >= 14 is High Avoidance
-  const avoidanceItems = [1, 2, 3, 4].map((i) => Number(answers[`dutch_${i}`]) || 0);
-  const avoidanceScore = avoidanceItems.reduce((a, b) => a + b, 0);
-  const isHighAvoidance = avoidanceScore >= 14;
-
-  // 5. DUTCH Problem-Solving Score: Sum 4 collaboration items (Max 20). Threshold: Score <= 10 is Low Collaboration
-  const collabItems = [5, 6, 7, 8].map((i) => Number(answers[`dutch_${i}`]) || 0);
-  const collabScore = collabItems.reduce((a, b) => a + b, 0);
-  const isLowCollab = collabScore <= 10;
-
-  // 6. Hypothesis Profiling:
-  // 🔴 High Target Match: (High Dependence AND High Avoidance)
-  // 🟡 Moderate Match: (High Dependence OR High Avoidance, but not both)
-  // 🟢 Baseline / Low Match: (Low Dependence AND Low Avoidance)
-  let profileBadge: ScoredSubmission["profileBadge"] = "BASELINE_LOW_MATCH";
-  let profileLabel = "Baseline / Low Match";
-  let profileColor: ScoredSubmission["profileColor"] = "green";
-
-  if (isFailedCheck) {
-    profileBadge = "INVALID";
-    profileLabel = "Invalid / Failed Check";
-    profileColor = "gray";
-  } else if (isHighDependence && isHighAvoidance) {
-    profileBadge = "HIGH_TARGET_MATCH";
-    profileLabel = "High Target Match";
-    profileColor = "red";
-  } else if (isHighDependence || isHighAvoidance) {
-    profileBadge = "MODERATE_MATCH";
-    profileLabel = "Moderate Match";
-    profileColor = "yellow";
-  }
-
-  return {
-    responseId: record.responseId || "RES-ANON",
-    submittedAt: record.submittedAt ? new Date(record.submittedAt).toISOString() : "",
-    answers,
-    anonymizedHashSnippet: record.anonymizedHashSnippet || record.ipHashPreview || "••••••••",
-    isFailedCheck,
-    scores: {
-      aicds: aicdsScore,
-      maxAicds: 56,
-      isHighDependence,
-      validation: validationScore,
-      maxValidation: 28,
-      isHighValidation,
-      avoidance: avoidanceScore,
-      maxAvoidance: 20,
-      isHighAvoidance,
-      collab: collabScore,
-      maxCollab: 20,
-      isLowCollab,
-    },
-    profileBadge,
-    profileLabel,
-    profileColor,
-  };
-}
 
 export async function GET(req: NextRequest) {
   const sessionCookie = req.cookies.get("admin_session")?.value;
   const authHeader = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  const tokenQuery = req.nextUrl.searchParams.get("token");
 
-  const providedToken = authHeader || sessionCookie || tokenQuery;
+  const providedToken = authHeader || sessionCookie;
 
   if (!isValidAdminToken(providedToken)) {
     return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
@@ -174,7 +72,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: `Database connection error: ${error?.message || "Unable to reach MongoDB cluster."}`,
+        error: "Unable to retrieve survey metrics from the database.",
       },
       { status: 500 }
     );

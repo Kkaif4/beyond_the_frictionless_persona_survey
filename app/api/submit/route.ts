@@ -1,66 +1,136 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { getCollections } from "@/lib/mongodb";
-import { hashIntegrity, verifyRecaptchaToken } from "@/lib/security";
+import { ensureIndexes, getCollections } from "@/lib/mongodb";
+import {
+  checkRateLimit,
+  getClientIp,
+  hashIntegrity,
+  verifyRecaptchaToken,
+} from "@/lib/security";
+import { validateFingerprint, validateSurveyPayload } from "@/lib/validation";
+import { calculateScores } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
+const MAX_BODY_BYTES = 16 * 1024; // 16 KB limit to prevent payload bloat
+
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { answers, fingerprint, recaptchaToken, turnstileToken } = body;
-    const token = recaptchaToken || turnstileToken;
-
-    if (!answers || typeof answers !== "object") {
+    // 1. Payload size guard
+    const contentLength = Number(req.headers.get("content-length") || "0");
+    if (contentLength > MAX_BODY_BYTES) {
       return NextResponse.json(
-        { success: false, error: "Missing or invalid answers payload." },
+        {
+          success: false,
+          error: "Submission payload is too large. Please refresh the page and try again.",
+        },
+        { status: 413 }
+      );
+    }
+
+    const rawText = await req.text();
+    if (rawText.length > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Submission payload exceeds maximum allowed size.",
+        },
+        { status: 413 }
+      );
+    }
+
+    let body: any;
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Invalid JSON payload. Please try submitting again.",
+        },
         { status: 400 }
       );
     }
 
-    // 1. Client IP Extraction
-    const forwarded = req.headers.get("x-forwarded-for");
-    const cfIp = req.headers.get("cf-connecting-ip");
-    const realIp = req.headers.get("x-real-ip");
-    const clientIp = (cfIp || (forwarded ? forwarded.split(",")[0] : realIp) || "127.0.0.1").trim();
+    const { answers, fingerprint, recaptchaToken, _hp } = body || {};
 
-    // 2. Google reCAPTCHA v3 Verification
-    const recaptchaResult = await verifyRecaptchaToken(token, clientIp);
+    // 2. Honeypot bot trap (silent fields must stay empty)
+    if (typeof _hp === "string" && _hp.trim().length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Automated submission rejected.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 3. Validate fingerprint format
+    const validFingerprint = validateFingerprint(fingerprint);
+    if (!validFingerprint) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Device verification failed (missing or invalid browser signature). Please enable JavaScript and refresh the page.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 4. Client IP extraction & Rate Limiting (anti-spam flood protection)
+    const clientIp = getClientIp(req);
+    const rateLimit = await checkRateLimit("submit", clientIp, 10, 15 * 60 * 1000, true);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Too many submissions from this network in a short time. Please wait 15 minutes before trying again.",
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(rateLimit.retryAfterSeconds),
+          },
+        }
+      );
+    }
+
+    // 5. Strict schema validation (all 24 questions, allowed ranges/values, age 18-25)
+    const validation = validateSurveyPayload(answers);
+    if (!validation.valid || !validation.sanitizedAnswers) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: validation.error || "Please complete all required survey questions.",
+        },
+        { status: validation.status || 400 }
+      );
+    }
+
+    // 6. Google reCAPTCHA v3 Verification
+    const recaptchaResult = await verifyRecaptchaToken(
+      recaptchaToken,
+      clientIp,
+      "submit_survey"
+    );
     if (!recaptchaResult.success) {
       return NextResponse.json(
         {
           success: false,
           error:
             recaptchaResult.error ||
-            "Security verification failed. Please complete the reCAPTCHA check and try again.",
+            "Security verification failed. Please refresh the page and try again.",
         },
         { status: 403 }
       );
     }
 
-    // 3. Demographic & Inclusion Screening Check
-    const ageValue = answers["demo_age"];
-    if (ageValue === "Under 18" || ageValue === "Over 25") {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            "Inclusion Criteria Notice: This academic study specifically investigates emerging adults aged 18 to 25. Thank you for your interest.",
-        },
-        { status: 422 }
-      );
-    }
-
-    // 4. Anti-Duplication Integrity Check (SHA-256 Hashed IP + Fingerprint)
-    const integrityHash = hashIntegrity(clientIp, fingerprint || "browser_client");
+    // 7. Ensure indexes and check Anti-Duplication Integrity (SHA-256 Hashed IP + Fingerprint)
+    await ensureIndexes();
+    const integrityHash = hashIntegrity(clientIp, validFingerprint);
     const { integrity: integrityCol, responses: responsesCol } = await getCollections();
-
-    // Ensure unique index exists on integrity collection
-    try {
-      await integrityCol.createIndex({ hash: 1 }, { unique: true });
-    } catch {
-      // index might already exist
-    }
 
     const existingSubmission = await integrityCol.findOne({ hash: integrityHash });
     if (existingSubmission) {
@@ -68,43 +138,61 @@ export async function POST(req: NextRequest) {
         {
           success: false,
           error:
-            "Duplicate Submission: Our verification system indicates a response has already been submitted from this device or network. In accordance with data integrity guidelines, each participant may only submit once.",
+            "Duplicate Submission: A response has already been recorded from this device and network. To preserve research integrity, each participant may submit only once.",
         },
         { status: 429 }
       );
     }
 
-    // 5. Atomic record creation
+    // 8. Atomic record creation with rollback guard to prevent data loss
     const now = new Date();
-    await integrityCol.insertOne({
-      hash: integrityHash,
-      createdAt: now,
-    });
+    await integrityCol.insertOne(
+      {
+        hash: integrityHash,
+        createdAt: now,
+      },
+      { writeConcern: { w: "majority" } }
+    );
 
     const responseId = `RES-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+    const scored = calculateScores(validation.sanitizedAnswers);
 
-    // Store strictly anonymized answers without raw PII
-    await responsesCol.insertOne({
-      responseId,
-      answers,
-      submittedAt: now,
-      anonymizedHashSnippet: integrityHash.substring(0, 8),
-      recaptchaScore: recaptchaResult.score ?? 1.0,
-    });
+    try {
+      await responsesCol.insertOne(
+        {
+          responseId,
+          answers: validation.sanitizedAnswers,
+          submittedAt: now,
+          anonymizedHashSnippet: integrityHash.substring(0, 8),
+          recaptchaScore: recaptchaResult.score ?? 1.0,
+        },
+        { writeConcern: { w: "majority" } }
+      );
+    } catch (insertError) {
+      // Roll back integrity lock so user can retry and zero data is lost
+      await integrityCol.deleteOne({ hash: integrityHash }).catch((rollbackErr) => {
+        console.error("Failed to rollback integrity hash after response insert error:", rollbackErr);
+      });
+      throw insertError;
+    }
 
     return NextResponse.json({
       success: true,
       responseId,
-      message: "Survey response recorded successfully.",
+      message: "Your survey response has been recorded safely.",
+      resultSummary: {
+        scores: scored.scores,
+        profileLabel: scored.profileLabel,
+        profileColor: scored.profileColor,
+      },
     });
   } catch (error: any) {
     if (error?.code === 11000) {
-      // Mongo unique constraint collision on integrity hash
       return NextResponse.json(
         {
           success: false,
           error:
-            "Duplicate Submission: A response from this device or network has already been received.",
+            "Duplicate Submission: A response from this device and network has already been received.",
         },
         { status: 429 }
       );
@@ -114,7 +202,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: "An internal server error occurred while recording your response. Please try again.",
+        error:
+          "A temporary server error prevented saving your response. Your answers are still intact—please click Submit again in a few seconds.",
       },
       { status: 500 }
     );

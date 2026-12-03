@@ -21,9 +21,11 @@ function loadEnv() {
 }
 loadEnv();
 
-const uri =
-  process.env.DATABASE_URI ||
-  "mongodb+srv://Admin:mongodbPASS@auth.rnlfnk4.mongodb.net/iit_research";
+const uri = process.env.DATABASE_URI;
+if (!uri) {
+  console.error("Error: DATABASE_URI environment variable is required.");
+  process.exit(1);
+}
 
 const surveySections = [
   {

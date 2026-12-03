@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { ScoredSubmission } from "@/app/api/admin/metrics/route";
+import { ScoredSubmission } from "@/lib/scoring";
 
 interface SummaryMetrics {
   totalSubmissions: number;
@@ -26,6 +26,7 @@ export default function AdminPage() {
   const [loginError, setLoginError] = useState("");
   const [dbError, setDbError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [badgeFilter, setBadgeFilter] = useState("ALL");
 
@@ -50,7 +51,7 @@ export default function AdminPage() {
     setIsLoading(true);
     setDbError(null);
     try {
-      const res = await fetch(`/api/admin/metrics?token=${encodeURIComponent(activeToken)}`, {
+      const res = await fetch("/api/admin/metrics", {
         headers: {
           Authorization: `Bearer ${activeToken}`,
         },
@@ -58,6 +59,7 @@ export default function AdminPage() {
 
       if (res.status === 401) {
         setIsAuthenticated(false);
+        sessionStorage.removeItem("iit_admin_token");
         localStorage.removeItem("iit_admin_token");
         setToken("");
         return;
@@ -83,7 +85,9 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    const savedToken = localStorage.getItem("iit_admin_token");
+    const savedToken =
+      sessionStorage.getItem("iit_admin_token") ||
+      localStorage.getItem("iit_admin_token");
     if (savedToken) {
       setToken(savedToken);
       loadData(savedToken);
@@ -107,7 +111,8 @@ export default function AdminPage() {
 
       if (res.ok && data.success && data.token) {
         const receivedToken = data.token;
-        localStorage.setItem("iit_admin_token", receivedToken);
+        sessionStorage.setItem("iit_admin_token", receivedToken);
+        localStorage.removeItem("iit_admin_token");
         setToken(receivedToken);
         setIsAuthenticated(true);
         await loadData(receivedToken);
@@ -125,15 +130,48 @@ export default function AdminPage() {
     try {
       await fetch("/api/admin/login", { method: "DELETE" });
     } catch {}
+    sessionStorage.removeItem("iit_admin_token");
     localStorage.removeItem("iit_admin_token");
     setIsAuthenticated(false);
     setToken("");
     setPassword("");
   };
 
-  const handleDownloadCsv = () => {
-    if (!token) return;
-    window.location.href = `/api/admin/export?token=${encodeURIComponent(token)}`;
+  const handleDownloadCsv = async () => {
+    if (!token || isExporting) return;
+    setIsExporting(true);
+    setDbError(null);
+    try {
+      const res = await fetch("/api/admin/export", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        sessionStorage.removeItem("iit_admin_token");
+        return;
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setDbError(errData.error || "Failed to export CSV.");
+        return;
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `iit_research_survey_export_${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setDbError("Network error while downloading CSV.");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const filteredSubmissions = submissions.filter((item) => {
@@ -265,9 +303,10 @@ export default function AdminPage() {
         <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
           <button
             onClick={handleDownloadCsv}
-            className="bg-emerald-800 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold rounded shadow flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+            disabled={isExporting}
+            className="bg-emerald-800 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold rounded shadow flex items-center gap-1.5 cursor-pointer transition active:scale-95 disabled:opacity-60"
           >
-            <span>↓</span> Export to CSV (SPSS/R)
+            <span>↓</span> {isExporting ? "Exporting..." : "Export to CSV (SPSS/R)"}
           </button>
           <button
             onClick={() => loadData(token)}

@@ -373,8 +373,17 @@
 
   <script>
     // State
-    let authToken = localStorage.getItem('iit_admin_token') || '';
+    let authToken = sessionStorage.getItem('iit_admin_token') || localStorage.getItem('iit_admin_token') || '';
     let submissionsData = [];
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     const loginView = document.getElementById('loginView');
     const dashboardView = document.getElementById('dashboardView');
@@ -411,7 +420,8 @@
 
         if (res.ok && data.success && data.token) {
           authToken = data.token;
-          localStorage.setItem('iit_admin_token', authToken);
+          sessionStorage.setItem('iit_admin_token', authToken);
+          localStorage.removeItem('iit_admin_token');
           showDashboard();
           loadDashboardData();
         } else {
@@ -427,15 +437,42 @@
     // Logout
     logoutBtn.addEventListener('click', async () => {
       try { await fetch('/api/admin/login', { method: 'DELETE' }); } catch {}
+      sessionStorage.removeItem('iit_admin_token');
       localStorage.removeItem('iit_admin_token');
       authToken = '';
       showLogin();
     });
 
-    // Export CSV
-    exportCsvBtn.addEventListener('click', () => {
+    // Export CSV via Authorization header + Blob download (never leaks token in URL)
+    exportCsvBtn.addEventListener('click', async () => {
       if (!authToken) return;
-      window.location.href = `/api/admin/export?token=${encodeURIComponent(authToken)}`;
+      try {
+        const res = await fetch('/api/admin/export', {
+          headers: { 'Authorization': `Bearer ${authToken}` }
+        });
+        if (res.status === 401) {
+          sessionStorage.removeItem('iit_admin_token');
+          localStorage.removeItem('iit_admin_token');
+          authToken = '';
+          showLogin();
+          return;
+        }
+        if (!res.ok) {
+          alert('Failed to export CSV.');
+          return;
+        }
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `iit_research_survey_export_${Date.now()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+      } catch {
+        alert('Network error while downloading CSV.');
+      }
     });
 
     // Refresh
@@ -458,14 +495,15 @@
       dashboardView.style.display = 'block';
     }
 
-    // Load data from Antigravity/Next.js API
+    // Load data from API
     async function loadDashboardData() {
       try {
-        const res = await fetch(`/api/admin/metrics?token=${encodeURIComponent(authToken)}`, {
+        const res = await fetch('/api/admin/metrics', {
           headers: { 'Authorization': `Bearer ${authToken}` }
         });
 
         if (res.status === 401) {
+          sessionStorage.removeItem('iit_admin_token');
           localStorage.removeItem('iit_admin_token');
           authToken = '';
           showLogin();
@@ -551,22 +589,22 @@
 
         return `
           <tr>
-            <td style="color: var(--text-muted);">${dateStr}</td>
-            <td style="font-family: monospace; font-weight: 600;">${item.responseId}</td>
+            <td style="color: var(--text-muted);">${escapeHtml(dateStr)}</td>
+            <td style="font-family: monospace; font-weight: 600;">${escapeHtml(item.responseId)}</td>
             <td>
-              <span>${scores.aicds || 0}/56</span>
+              <span>${Number(scores.aicds) || 0}/56</span>
               <span class="score-sub">(${aicdsTag})</span>
             </td>
             <td>
-              <span>${scores.avoidance || 0}/20</span>
+              <span>${Number(scores.avoidance) || 0}/20</span>
               <span class="score-sub">(${avoidTag})</span>
             </td>
             <td>
-              <span>${scores.collab || 0}/20</span>
+              <span>${Number(scores.collab) || 0}/20</span>
               <span class="score-sub">(${collabTag})</span>
             </td>
             <td>
-              <span>${scores.validation || 0}/28</span>
+              <span>${Number(scores.validation) || 0}/28</span>
             </td>
             <td>${badgeHtml}</td>
           </tr>

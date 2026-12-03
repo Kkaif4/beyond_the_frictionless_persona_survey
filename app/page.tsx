@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { Question, SurveySection } from "@/lib/questions";
+import type { ScaleScores } from "@/lib/scoring";
 
 declare global {
   interface Window {
@@ -9,91 +10,186 @@ declare global {
       ready: (callback: () => void) => void;
       execute: (
         siteKey: string,
-        options: { action: string },
+        options: { action: string }
       ) => Promise<string>;
     };
   }
 }
 
+interface ResultSummary {
+  scores: ScaleScores;
+  profileLabel: string;
+  profileColor: "red" | "yellow" | "green" | "gray";
+}
+
+function hashString(str: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+function getCanvasSignature(): string {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 200;
+    canvas.height = 40;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "no_canvas";
+    ctx.textBaseline = "top";
+    ctx.font = "14px Arial";
+    ctx.fillStyle = "#1c1917";
+    ctx.fillText("survey_integrity_fp_v1", 2, 2);
+    ctx.fillStyle = "rgba(16, 185, 129, 0.5)";
+    ctx.fillRect(40, 10, 80, 20);
+    return hashString(canvas.toDataURL());
+  } catch {
+    return "canvas_blocked";
+  }
+}
+
 export default function SurveyPage() {
-  const [stage, setStage] = useState<"consent" | "survey" | "success">(
-    "consent",
-  );
+  const [stage, setStage] = useState<"consent" | "survey" | "success">("consent");
   const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
   const [sections, setSections] = useState<SurveySection[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [isLoadingQuestions, setIsLoadingQuestions] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, any>>({});
+  const [unansweredIds, setUnansweredIds] = useState<Set<string>>(new Set());
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [fingerprint, setFingerprint] = useState<string>("");
+  const [honeypot, setHoneypot] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completionCode, setCompletionCode] = useState<string>("");
+  const [resultSummary, setResultSummary] = useState<ResultSummary | null>(null);
+  const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
 
-  // Lightweight client-side device fingerprint
+  // Build deterministic, zero-PII device signature
   useEffect(() => {
     try {
       const components = [
         navigator.userAgent,
         navigator.language,
         screen.colorDepth,
-        screen.width + "x" + screen.height,
+        `${screen.width}x${screen.height}`,
         new Date().getTimezoneOffset(),
         navigator.hardwareConcurrency || "unknown",
+        (navigator as any).deviceMemory || "unknown",
+        getCanvasSignature(),
       ];
-      let hash = 0;
-      const str = components.join("|||");
-      for (let i = 0; i < str.length; i++) {
-        const char = str.charCodeAt(i);
-        hash = (hash << 5) - hash + char;
-        hash |= 0;
-      }
-      setFingerprint("fp_" + Math.abs(hash).toString(16));
+      setFingerprint(`fp_${hashString(components.join("|||"))}`);
     } catch {
-      setFingerprint("fp_fallback_" + Date.now());
+      setFingerprint("fp_fallback_client");
+    }
+
+    try {
+      const prevId = localStorage.getItem("iit_survey_completed_id");
+      if (prevId) setAlreadySubmittedId(prevId);
+    } catch {
+      // ignore storage errors
     }
   }, []);
 
-  // Fetch questions from API
-  useEffect(() => {
-    fetch("/api/questions")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.questions) setQuestions(data.questions);
-        if (data.sections) setSections(data.sections);
-      })
-      .catch((err) => {
-        console.error("Failed to load questions:", err);
-      });
-  }, []);
-
-  // Helper to obtain Google reCAPTCHA v3 score token
-  const getRecaptchaToken = async (
-    action: string = "submit_survey",
-  ): Promise<string> => {
-    const siteKey =
-      process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY ||
-      "6LeIxacZAAAAA_RECAPTCHA_SITE_KEY_PLACEHOLDER";
-
-    if (typeof window !== "undefined" && window.grecaptcha && siteKey) {
-      try {
-        return await new Promise<string>((resolve) => {
-          window.grecaptcha!.ready(() => {
-            window
-              .grecaptcha!.execute(siteKey, { action })
-              .then((token: string) => {
-                resolve(token);
-              })
-              .catch((err) => {
-                console.warn("grecaptcha.execute warning:", err);
-                resolve("XXXX.DUMMY.TOKEN.XXXX");
-              });
-          });
-        });
-      } catch {
-        return "XXXX.DUMMY.TOKEN.XXXX";
+  const fetchQuestions = useCallback(async () => {
+    setIsLoadingQuestions(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/questions");
+      if (!res.ok) {
+        throw new Error(`Server returned status ${res.status}`);
       }
+      const data = await res.json();
+      if (!data.questions || !Array.isArray(data.questions) || data.questions.length === 0) {
+        throw new Error("No survey questions were returned.");
+      }
+      setQuestions(data.questions);
+      if (data.sections) setSections(data.sections);
+    } catch (err: any) {
+      console.error("Failed to load questions:", err);
+      setLoadError(
+        "Unable to load survey questions right now. Please check your internet connection and click Retry."
+      );
+    } finally {
+      setIsLoadingQuestions(false);
     }
-    return "XXXX.DUMMY.TOKEN.XXXX";
+  }, []);
+
+  useEffect(() => {
+    fetchQuestions();
+  }, [fetchQuestions]);
+
+  // Obtain Google reCAPTCHA v3 token (never sends fake token in production)
+  const getRecaptchaToken = async (
+    action: string = "submit_survey"
+  ): Promise<{ token: string | null; error?: string }> => {
+    const siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || "";
+
+    if (!siteKey || siteKey.includes("PLACEHOLDER")) {
+      if (process.env.NODE_ENV === "development") {
+        return { token: "DEV_BYPASS" };
+      }
+      return {
+        token: null,
+        error: "Security configuration is incomplete. Please contact the study administrator.",
+      };
+    }
+
+    if (typeof window === "undefined" || !window.grecaptcha) {
+      if (process.env.NODE_ENV === "development") {
+        return { token: "DEV_BYPASS" };
+      }
+      return {
+        token: null,
+        error:
+          "Security verification (reCAPTCHA) could not load. Please check your internet connection or disable strict ad-blockers for this page, then try again.",
+      };
+    }
+
+    try {
+      const token = await new Promise<string>((resolve, reject) => {
+        const timeoutId = setTimeout(() => {
+          reject(new Error("reCAPTCHA timed out"));
+        }, 7000);
+
+        window.grecaptcha!.ready(() => {
+          window
+            .grecaptcha!.execute(siteKey, { action })
+            .then((tok: string) => {
+              clearTimeout(timeoutId);
+              if (!tok) reject(new Error("Empty token"));
+              else resolve(tok);
+            })
+            .catch((err) => {
+              clearTimeout(timeoutId);
+              reject(err);
+            });
+        });
+      });
+
+      return { token };
+    } catch (err) {
+      console.warn("reCAPTCHA execution error:", err);
+      if (process.env.NODE_ENV === "development") {
+        return { token: "DEV_BYPASS" };
+      }
+      return {
+        token: null,
+        error:
+          "Security check failed to complete. Please refresh the page or check your browser settings and try submitting again.",
+      };
+    }
   };
 
   const handleAnswerChange = (questionId: string, value: any) => {
@@ -101,20 +197,32 @@ export default function SurveyPage() {
       ...prev,
       [questionId]: value,
     }));
+    setUnansweredIds((prev) => {
+      if (!prev.has(questionId)) return prev;
+      const next = new Set(prev);
+      next.delete(questionId);
+      return next;
+    });
     setErrorMessage(null);
   };
 
   const handleStartSurvey = () => {
-    if (!ageConfirmed) {
+    if (alreadySubmittedId) {
       setErrorMessage(
-        "Please confirm you are between the ages of 18 and 25 to proceed.",
+        `A survey response (${alreadySubmittedId}) has already been submitted from this browser. Each participant may submit only once.`
       );
       return;
     }
+    if (!ageConfirmed) {
+      setErrorMessage("Please check the box confirming you are between 18 and 25 years old to proceed.");
+      return;
+    }
+    if (loadError) {
+      setErrorMessage("Please retry loading the survey questions before continuing.");
+      return;
+    }
     if (questions.length === 0) {
-      setErrorMessage(
-        "Loading questions from database, please wait a moment...",
-      );
+      setErrorMessage("Survey questions are still loading. Please wait a moment and try again.");
       return;
     }
     setErrorMessage(null);
@@ -125,16 +233,17 @@ export default function SurveyPage() {
 
   const currentSection = sections[currentSectionIndex];
   const currentSectionQuestions = questions.filter(
-    (q) => currentSection && q.sectionId === currentSection.id,
+    (q) => currentSection && q.sectionId === currentSection.id
   );
 
   const validateCurrentSection = (): boolean => {
     const unanswered = currentSectionQuestions.filter(
-      (q) => q.required && answers[q.id] === undefined,
+      (q) => q.required && answers[q.id] === undefined
     );
     if (unanswered.length > 0) {
+      setUnansweredIds(new Set(unanswered.map((q) => q.id)));
       setErrorMessage(
-        `Please complete all items in this section before continuing. (${unanswered.length} unanswered)`,
+        `Please answer all highlighted questions in this section before continuing (${unanswered.length} remaining).`
       );
       const el = document.getElementById(`q-${unanswered[0].id}`);
       if (el) {
@@ -142,6 +251,19 @@ export default function SurveyPage() {
       }
       return false;
     }
+
+    // Early eligibility screening on Part 1
+    if (
+      currentSection?.id === "demo" &&
+      (answers["demo_age"] === "Under 18" || answers["demo_age"] === "Over 25")
+    ) {
+      setErrorMessage(
+        "Eligibility Notice: Thank you for your interest, but this study is restricted to participants aged 18 to 25."
+      );
+      return false;
+    }
+
+    setUnansweredIds(new Set());
     setErrorMessage(null);
     return true;
   };
@@ -156,6 +278,7 @@ export default function SurveyPage() {
 
   const handlePrevSection = () => {
     setErrorMessage(null);
+    setUnansweredIds(new Set());
     if (currentSectionIndex > 0) {
       setCurrentSectionIndex((prev) => prev - 1);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -164,15 +287,17 @@ export default function SurveyPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!validateCurrentSection()) return;
 
-    // Final check for all questions
+    // Final verification across all sections
     const allUnanswered = questions.filter(
-      (q) => q.required && answers[q.id] === undefined,
+      (q) => q.required && answers[q.id] === undefined
     );
     if (allUnanswered.length > 0) {
+      setUnansweredIds(new Set(allUnanswered.map((q) => q.id)));
       setErrorMessage(
-        `Please complete all questions before submitting. (${allUnanswered.length} items missing)`,
+        `Please complete all survey questions before submitting (${allUnanswered.length} item(s) missing).`
       );
       return;
     }
@@ -181,7 +306,15 @@ export default function SurveyPage() {
     setErrorMessage(null);
 
     try {
-      const recaptchaToken = await getRecaptchaToken("submit_survey");
+      const recaptcha = await getRecaptchaToken("submit_survey");
+      if (!recaptcha.token) {
+        setErrorMessage(
+          recaptcha.error ||
+            "Security verification failed. Please refresh the page and try again."
+        );
+        setIsSubmitting(false);
+        return;
+      }
 
       const res = await fetch("/api/submit", {
         method: "POST",
@@ -189,26 +322,56 @@ export default function SurveyPage() {
         body: JSON.stringify({
           answers,
           fingerprint,
-          recaptchaToken,
+          recaptchaToken: recaptcha.token,
+          _hp: honeypot,
         }),
       });
 
-      const data = await res.json();
+      let data: any = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
 
-      if (!res.ok) {
-        setErrorMessage(
-          data.error || "An error occurred while submitting your survey.",
-        );
+      if (!res.ok || !data?.success) {
+        const fallbackByStatus =
+          res.status === 429
+            ? "Submission limit reached or duplicate entry detected. Please only submit once."
+            : res.status === 403
+            ? "Security check failed. Please refresh and try again."
+            : res.status === 422
+            ? "You do not meet the 18–25 age requirement for this study."
+            : res.status >= 500
+            ? "A temporary server error occurred. Your answers are preserved—please click Submit again in a few seconds."
+            : "Could not submit your response. Please check your answers and try again.";
+
+        setErrorMessage(data?.error || fallbackByStatus);
         setIsSubmitting(false);
         return;
       }
 
-      setCompletionCode(data.responseId || "RES-CONFIRMED");
+      const savedId = data.responseId || "RES-CONFIRMED";
+      setCompletionCode(savedId);
+      if (data.resultSummary) {
+        setResultSummary(data.resultSummary);
+      }
+      try {
+        localStorage.setItem("iit_survey_completed_id", savedId);
+        if (data.resultSummary) {
+          localStorage.setItem(
+            "iit_survey_completed_summary",
+            JSON.stringify(data.resultSummary)
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
       setStage("success");
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch (err: any) {
+    } catch {
       setErrorMessage(
-        "Network error. Please check your internet connection and try again.",
+        "Network connection lost while submitting. Your answers are still on this page—please check your connection and click Submit again."
       );
     } finally {
       setIsSubmitting(false);
@@ -217,9 +380,7 @@ export default function SurveyPage() {
 
   const answeredCount = Object.keys(answers).length;
   const progressPercent =
-    questions.length > 0
-      ? Math.round((answeredCount / questions.length) * 100)
-      : 0;
+    questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
 
   return (
     <div className="min-h-screen py-4 sm:py-8 px-3 sm:px-6 lg:px-8 max-w-3xl mx-auto w-full flex flex-col justify-between">
@@ -233,9 +394,8 @@ export default function SurveyPage() {
             <h1 className="serif-title text-xl sm:text-2xl font-bold text-stone-900 leading-tight">
               AI Conversations & Human Relationships
             </h1>
-            <h3 className="serif-title font-bold text-stone-900 leading-tight">
-              Understanding how young adults interact with AI companions and
-              handle relationships
+            <h3 className="serif-title font-bold text-stone-900 leading-tight text-xs sm:text-sm mt-0.5">
+              Understanding how young adults interact with AI companions and handle relationships
             </h3>
           </div>
           <div className="flex items-center gap-1.5 text-[11px] font-mono bg-stone-100 text-stone-700 py-0.5 px-2.5 rounded border border-stone-200 self-start sm:self-auto">
@@ -252,17 +412,36 @@ export default function SurveyPage() {
                 About This Survey & Consent
               </h2>
               <p className="text-xs text-stone-500 mt-0.5">
-                Age: 18–25 years · ~4 minutes to complete · 24 multiple-choice
-                questions
+                Age: 18–25 years · ~4 minutes to complete · 24 multiple-choice questions
               </p>
             </div>
 
+            {alreadySubmittedId && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded p-3.5 mb-4">
+                <strong>Thank you!</strong> You have already completed this survey from this browser
+                (Reference ID: <span className="font-mono font-bold">{alreadySubmittedId}</span>).
+                Only one response per participant is permitted.
+              </div>
+            )}
+
+            {loadError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-3 mb-4 flex items-center justify-between gap-2">
+                <span>{loadError}</span>
+                <button
+                  type="button"
+                  onClick={fetchQuestions}
+                  className="px-3 py-1 bg-rose-800 text-white rounded font-semibold hover:bg-rose-700 cursor-pointer flex-shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
             <div className="space-y-3.5 text-xs sm:text-sm text-stone-700 leading-relaxed">
               <p>
-                <strong>Study Overview:</strong> This anonymous survey explores
-                how young adults use conversational AI chatbots (such as
-                ChatGPT, Character.AI, or Replika) and how they communicate and
-                resolve differences in everyday relationships.
+                <strong>Study Overview:</strong> This anonymous survey explores how young adults use
+                conversational AI chatbots (such as ChatGPT, Character.AI, or Replika) and how they
+                communicate and resolve differences in everyday relationships.
               </p>
 
               <div className="bg-stone-50 rounded p-3.5 border border-stone-200 text-xs space-y-1.5 text-stone-600">
@@ -270,13 +449,12 @@ export default function SurveyPage() {
                   Your Privacy & Data Protection:
                 </div>
                 <p>
-                  • <strong>No Personal Details:</strong> We do not ask for or
-                  store your name, email, phone number, or address.
+                  • <strong>No Personal Details:</strong> We do not ask for or store your name,
+                  email, phone number, or address.
                 </p>
                 <p>
-                  • <strong>Anonymity:</strong> Your answers are private and
-                  mathematically scrambled to ensure honest, anonymous research
-                  data.
+                  • <strong>Anonymity:</strong> Your answers are private and mathematically scrambled
+                  to ensure honest, anonymous research data.
                 </p>
               </div>
 
@@ -285,14 +463,15 @@ export default function SurveyPage() {
                   <input
                     type="checkbox"
                     checked={ageConfirmed}
-                    onChange={(e) => setAgeConfirmed(e.target.checked)}
+                    onChange={(e) => {
+                      setAgeConfirmed(e.target.checked);
+                      setErrorMessage(null);
+                    }}
                     className="mt-0.5 h-4 w-4 rounded border-stone-300 text-stone-900 focus:ring-stone-500 cursor-pointer flex-shrink-0"
                   />
                   <span className="text-xs text-stone-800 font-medium leading-normal">
-                    I confirm that I am between{" "}
-                    <strong>18 and 25 years old</strong>, and I consent to the
-                    anonymous use of my responses for academic research and
-                    publication.
+                    I confirm that I am between <strong>18 and 25 years old</strong>, and I consent
+                    to the anonymous use of my responses for academic research and publication.
                   </span>
                 </label>
               </div>
@@ -327,7 +506,10 @@ export default function SurveyPage() {
               </div>
 
               {errorMessage && (
-                <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-2.5">
+                <div
+                  role="alert"
+                  className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded p-2.5 mt-2"
+                >
                   {errorMessage}
                 </div>
               )}
@@ -336,14 +518,14 @@ export default function SurveyPage() {
                 <button
                   type="button"
                   onClick={handleStartSurvey}
-                  disabled={!ageConfirmed}
+                  disabled={!ageConfirmed || isLoadingQuestions || Boolean(alreadySubmittedId)}
                   className={`w-full py-3 text-sm font-semibold rounded-md shadow-sm transition-all ${
-                    ageConfirmed
+                    ageConfirmed && !isLoadingQuestions && !alreadySubmittedId
                       ? "bg-stone-900 text-white hover:bg-stone-800 cursor-pointer active:scale-[0.99]"
                       : "bg-stone-200 text-stone-400 cursor-not-allowed"
                   }`}
                 >
-                  Begin Survey →
+                  {isLoadingQuestions ? "Loading Survey Questions..." : "Begin Survey →"}
                 </button>
               </div>
             </div>
@@ -352,7 +534,25 @@ export default function SurveyPage() {
 
         {/* STAGE 2: Section-by-Section Questionnaire */}
         {stage === "survey" && currentSection && (
-          <div className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Invisible Honeypot Field (anti-bot trap) */}
+            <input
+              type="text"
+              name="website_url_trap"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: "-9999px",
+                width: "1px",
+                height: "1px",
+                opacity: 0,
+              }}
+            />
+
             {/* Sticky Compact Header for Mobile */}
             <div className="sticky top-0 z-30 bg-[#fcfbf9]/95 backdrop-blur-md py-2 border-b border-stone-200">
               <div className="flex justify-between items-center text-[11px] font-mono text-stone-600 mb-1">
@@ -379,9 +579,7 @@ export default function SurveyPage() {
                   {currentSection.title}
                 </h2>
                 {currentSection.description && (
-                  <p className="text-xs text-stone-500 mt-0.5">
-                    {currentSection.description}
-                  </p>
+                  <p className="text-xs text-stone-500 mt-0.5">{currentSection.description}</p>
                 )}
                 {currentSection.prompt && (
                   <div className="mt-2 bg-stone-50 p-2.5 rounded text-xs font-medium text-stone-800 italic border-l-2 border-stone-400 leading-relaxed">
@@ -392,19 +590,22 @@ export default function SurveyPage() {
 
               {/* Questions List for Current Section */}
               <div className="space-y-3.5">
-                {currentSectionQuestions.map((q, idx) => {
+                {currentSectionQuestions.map((q) => {
                   const isAnswered = answers[q.id] !== undefined;
+                  const isMissing = unansweredIds.has(q.id);
                   const selectedVal = answers[q.id];
 
                   return (
                     <fieldset
                       key={q.id}
                       id={`q-${q.id}`}
-                      className={`p-3 sm:p-4 rounded-md transition-all ${
-                        isAnswered
+                      className={`p-3 sm:p-4 rounded-md transition-all border ${
+                        isMissing
+                          ? "bg-rose-50/40 border-rose-400 ring-1 ring-rose-300"
+                          : isAnswered
                           ? "bg-white border-stone-300"
                           : "bg-stone-50/70 border-stone-200"
-                      } border`}
+                      }`}
                     >
                       <legend className="text-xs sm:text-sm font-medium text-stone-900 mb-2 float-none w-full leading-snug">
                         <span className="font-mono text-[10px] sm:text-xs text-stone-400 mr-1.5">
@@ -421,7 +622,6 @@ export default function SurveyPage() {
                       {/* Compact Likert Number Track for 1-7 or 1-5 scales */}
                       {q.scaleMin && q.scaleMax ? (
                         <div className="space-y-1.5">
-                          {/* Horizontal Rating Bar with Thumb-Friendly Tap Targets */}
                           <div
                             className={`grid ${
                               q.scaleMax === 7
@@ -435,9 +635,7 @@ export default function SurveyPage() {
                                 <button
                                   type="button"
                                   key={opt.value}
-                                  onClick={() =>
-                                    handleAnswerChange(q.id, opt.value)
-                                  }
+                                  onClick={() => handleAnswerChange(q.id, opt.value)}
                                   className={`h-10 sm:h-11 rounded flex items-center justify-center font-mono text-xs sm:text-sm transition-all cursor-pointer select-none active:scale-95 ${
                                     selected
                                       ? "bg-stone-900 text-white font-bold shadow-sm ring-2 ring-stone-900"
@@ -453,8 +651,7 @@ export default function SurveyPage() {
                           {/* Endpoint Labels & Feedback below track */}
                           <div className="flex justify-between items-center text-[10px] text-stone-500 pt-0.5 px-0.5">
                             <span className="truncate max-w-[45%]">
-                              1:{" "}
-                              {q.options[0]?.label.replace(/^\d+\s*-\s*/, "")}
+                              1: {q.options[0]?.label.replace(/^\d+\s*-\s*/, "")}
                             </span>
                             {selectedVal ? (
                               <span className="font-semibold text-stone-900 text-[11px] truncate px-1">
@@ -469,13 +666,12 @@ export default function SurveyPage() {
                               {q.scaleMax}:{" "}
                               {q.options[q.options.length - 1]?.label.replace(
                                 /^\d+\s*-\s*/,
-                                "",
+                                ""
                               )}
                             </span>
                           </div>
                         </div>
                       ) : q.id === "demo_age" ? (
-                        /* Age: Compact 5-column Pill Grid */
                         <div className="grid grid-cols-5 gap-1.5">
                           {q.options.map((opt) => {
                             const selected = selectedVal === opt.value;
@@ -483,9 +679,7 @@ export default function SurveyPage() {
                               <button
                                 type="button"
                                 key={opt.value}
-                                onClick={() =>
-                                  handleAnswerChange(q.id, opt.value)
-                                }
+                                onClick={() => handleAnswerChange(q.id, opt.value)}
                                 className={`h-9 sm:h-10 rounded text-xs transition-all font-medium select-none cursor-pointer ${
                                   selected
                                     ? "bg-stone-900 text-white font-bold shadow-sm"
@@ -498,7 +692,6 @@ export default function SurveyPage() {
                           })}
                         </div>
                       ) : (
-                        /* Other Demographics: Compact 2-column or list Options */
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                           {q.options.map((opt) => {
                             const selected = selectedVal === opt.value;
@@ -506,9 +699,7 @@ export default function SurveyPage() {
                               <button
                                 type="button"
                                 key={opt.value}
-                                onClick={() =>
-                                  handleAnswerChange(q.id, opt.value)
-                                }
+                                onClick={() => handleAnswerChange(q.id, opt.value)}
                                 className={`text-left p-2.5 rounded text-xs transition-all font-medium flex items-center justify-between border cursor-pointer select-none ${
                                   selected
                                     ? "bg-stone-900 text-white border-stone-900 shadow-sm"
@@ -516,9 +707,7 @@ export default function SurveyPage() {
                                 }`}
                               >
                                 <span>{opt.label}</span>
-                                {selected && (
-                                  <span className="font-mono text-xs">✓</span>
-                                )}
+                                {selected && <span className="font-mono text-xs">✓</span>}
                               </button>
                             );
                           })}
@@ -531,12 +720,15 @@ export default function SurveyPage() {
             </div>
 
             {errorMessage && (
-              <div className="bg-rose-50 border border-rose-300 text-rose-800 text-xs rounded p-3">
-                <strong>Notice:</strong> {errorMessage}
+              <div
+                role="alert"
+                className="bg-rose-50 border border-rose-300 text-rose-800 text-xs rounded p-3 leading-relaxed"
+              >
+                <strong>Error:</strong> {errorMessage}
               </div>
             )}
 
-            {/* Bottom Navigation Buttons (Always visible and thumb-friendly) */}
+            {/* Bottom Navigation Buttons */}
             <div className="flex items-center justify-between gap-3 pt-2 pb-6">
               {currentSectionIndex > 0 ? (
                 <button
@@ -560,8 +752,7 @@ export default function SurveyPage() {
                 </button>
               ) : (
                 <button
-                  type="button"
-                  onClick={handleSubmit}
+                  type="submit"
                   disabled={isSubmitting}
                   className={`px-6 py-2.5 rounded text-xs font-semibold shadow transition active:scale-95 cursor-pointer ml-auto ${
                     isSubmitting
@@ -569,40 +760,156 @@ export default function SurveyPage() {
                       : "bg-emerald-800 hover:bg-emerald-700 text-white"
                   }`}
                 >
-                  {isSubmitting ? "Transmitting..." : "Submit Survey ✓"}
+                  {isSubmitting ? "Verifying & Submitting..." : "Submit Survey ✓"}
                 </button>
               )}
             </div>
-          </div>
+          </form>
         )}
 
-        {/* STAGE 3: Completion Modal */}
+        {/* STAGE 3: Completion Modal with Participant Score Summary */}
         {stage === "success" && (
-          <section className="paper-card rounded-lg p-6 sm:p-10 text-center border border-stone-300 space-y-4 my-6">
-            <div className="w-12 h-12 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
-              ✓
-            </div>
+          <section className="paper-card rounded-lg p-5 sm:p-8 border border-stone-300 space-y-5 my-4 sm:my-6">
+            <div className="text-center space-y-2">
+              <div className="w-12 h-12 bg-emerald-100 text-emerald-800 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
+                ✓
+              </div>
 
-            <div className="space-y-1">
               <h2 className="serif-title text-xl sm:text-2xl font-bold text-stone-900">
                 Response Recorded Successfully
               </h2>
               <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto leading-relaxed">
-                Thank you for taking the time to participate in this study. Your
-                responses have been recorded anonymously.
+                Thank you for participating in this study. Your responses have been saved anonymously.
               </p>
+
+              <div className="bg-stone-50 border border-stone-200 rounded p-2.5 max-w-xs mx-auto text-xs font-mono text-stone-700">
+                <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
+                  Confirmation ID
+                </span>
+                <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
+                  {completionCode}
+                </span>
+              </div>
             </div>
 
-            <div className="bg-stone-50 border border-stone-200 rounded p-3 max-w-xs mx-auto text-xs font-mono text-stone-700">
-              <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
-                Confirmation ID
-              </span>
-              <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
-                {completionCode}
-              </span>
-            </div>
+            {/* Participant Personal Score Breakdown */}
+            {resultSummary && (
+              <div className="border-t border-stone-200 pt-5 space-y-4">
+                <div className="text-center">
+                  <h3 className="serif-title text-base sm:text-lg font-bold text-stone-900">
+                    Your Personal Score Summary
+                  </h3>
+                  <p className="text-[11px] text-stone-500 mt-0.5">
+                    Here is a breakdown of your self-reported patterns across the four areas of the survey:
+                  </p>
+                </div>
 
-            <p className="text-[11px] text-stone-400">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* 1. AI Companion Habits */}
+                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-stone-800">AI Companion Reliance</span>
+                      <span className="font-mono font-bold text-stone-900">
+                        {resultSummary.scores.aicds} / {resultSummary.scores.maxAicds}
+                      </span>
+                    </div>
+                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-stone-900 h-2 rounded-full"
+                        style={{
+                          width: `${Math.round(
+                            (resultSummary.scores.aicds / resultSummary.scores.maxAicds) * 100
+                          )}%`,
+                        }}
+                      ></div>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      {resultSummary.scores.isHighDependence
+                        ? "High reliance — you frequently turn to AI companions for comfort or routine."
+                        : "Balanced — your AI usage stays within moderate or low reliance."}
+                    </p>
+                  </div>
+
+                  {/* 2. Emotional Support from AI */}
+                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-stone-800">AI Emotional Support</span>
+                      <span className="font-mono font-bold text-stone-900">
+                        {resultSummary.scores.validation} / {resultSummary.scores.maxValidation}
+                      </span>
+                    </div>
+                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-stone-700 h-2 rounded-full"
+                        style={{
+                          width: `${Math.round(
+                            (resultSummary.scores.validation / resultSummary.scores.maxValidation) *
+                              100
+                          )}%`,
+                        }}
+                      ></div>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      {resultSummary.scores.isHighValidation
+                        ? "High perceived support — you feel strongly heard and comforted by AI."
+                        : "Moderate/low — you rely less on AI for emotional validation."}
+                    </p>
+                  </div>
+
+                  {/* 3. Conflict Avoidance */}
+                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-stone-800">Conflict Avoidance</span>
+                      <span className="font-mono font-bold text-stone-900">
+                        {resultSummary.scores.avoidance} / {resultSummary.scores.maxAvoidance}
+                      </span>
+                    </div>
+                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-amber-600 h-2 rounded-full"
+                        style={{
+                          width: `${Math.round(
+                            (resultSummary.scores.avoidance / resultSummary.scores.maxAvoidance) * 100
+                          )}%`,
+                        }}
+                      ></div>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      {resultSummary.scores.isHighAvoidance
+                        ? "High avoidance — you tend to step back from direct interpersonal friction."
+                        : "Low/moderate avoidance — you do not strongly avoid tough conversations."}
+                    </p>
+                  </div>
+
+                  {/* 4. Collaborative Problem Solving */}
+                  <div className="bg-stone-50 rounded-md p-3.5 border border-stone-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-stone-800">Collaborative Resolution</span>
+                      <span className="font-mono font-bold text-stone-900">
+                        {resultSummary.scores.collab} / {resultSummary.scores.maxCollab}
+                      </span>
+                    </div>
+                    <div className="w-full bg-stone-200 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="bg-emerald-700 h-2 rounded-full"
+                        style={{
+                          width: `${Math.round(
+                            (resultSummary.scores.collab / resultSummary.scores.maxCollab) * 100
+                          )}%`,
+                        }}
+                      ></div>
+                    </div>
+                    <p className="text-[11px] text-stone-500">
+                      {resultSummary.scores.isLowCollab
+                        ? "Lower collaboration — mutually working through disagreements feels harder right now."
+                        : "Active collaboration — you work with others to find balanced solutions."}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p className="text-center text-[11px] text-stone-400 pt-2">
               You may now safely close this browser window or tab.
             </p>
           </section>

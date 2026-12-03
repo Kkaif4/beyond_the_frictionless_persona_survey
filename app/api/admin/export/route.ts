@@ -4,10 +4,16 @@ import { isValidAdminToken } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
-function escapeCsvValue(val: any): string {
+function escapeCsvValue(val: unknown): string {
   if (val === null || val === undefined) return "";
-  const str = String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+  let str = String(val);
+
+  // Neutralize CSV/Spreadsheet formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
@@ -16,9 +22,8 @@ function escapeCsvValue(val: any): string {
 export async function GET(req: NextRequest) {
   const sessionCookie = req.cookies.get("admin_session")?.value;
   const authHeader = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  const tokenQuery = req.nextUrl.searchParams.get("token");
 
-  const providedToken = authHeader || sessionCookie || tokenQuery;
+  const providedToken = authHeader || sessionCookie;
 
   if (!isValidAdminToken(providedToken)) {
     return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
@@ -77,12 +82,13 @@ export async function GET(req: NextRequest) {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": `attachment; filename="iit_research_survey_export_${Date.now()}.csv"`,
+        "Cache-Control": "no-store",
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("CSV Export failed:", error);
     return NextResponse.json(
-      { success: false, error: `Failed to generate CSV export: ${error?.message || "DB error"}` },
+      { success: false, error: "Failed to generate CSV export." },
       { status: 500 }
     );
   }
