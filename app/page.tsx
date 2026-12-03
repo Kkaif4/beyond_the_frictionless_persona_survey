@@ -74,9 +74,10 @@ export default function SurveyPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [completionCode, setCompletionCode] = useState<string>("");
   const [resultSummary, setResultSummary] = useState<ResultSummary | null>(null);
+  const [alreadySubmitted, setAlreadySubmitted] = useState<boolean>(false);
   const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
 
-  // Build deterministic, zero-PII device signature
+  // Build deterministic, zero-PII device signature & check localStorage submission flag
   useEffect(() => {
     try {
       const components = [
@@ -95,8 +96,24 @@ export default function SurveyPage() {
     }
 
     try {
+      const isSubmittedFlag = localStorage.getItem("already_submitted") === "true";
       const prevId = localStorage.getItem("iit_survey_completed_id");
-      if (prevId) setAlreadySubmittedId(prevId);
+      if (isSubmittedFlag || prevId) {
+        setAlreadySubmitted(true);
+        if (prevId) {
+          setAlreadySubmittedId(prevId);
+          setCompletionCode(prevId);
+        }
+        const savedSummary = localStorage.getItem("iit_survey_completed_summary");
+        if (savedSummary) {
+          try {
+            setResultSummary(JSON.parse(savedSummary));
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+        setStage("success");
+      }
     } catch {
       // ignore storage errors
     }
@@ -207,9 +224,16 @@ export default function SurveyPage() {
   };
 
   const handleStartSurvey = () => {
-    if (alreadySubmittedId) {
+    let storedFlag = false;
+    try {
+      storedFlag = localStorage.getItem("already_submitted") === "true";
+    } catch {
+      // ignore storage errors
+    }
+    if (alreadySubmitted || storedFlag) {
+      setAlreadySubmitted(true);
       setErrorMessage(
-        `A survey response (${alreadySubmittedId}) has already been submitted from this browser. Each participant may submit only once.`
+        `A survey response${alreadySubmittedId ? ` (${alreadySubmittedId})` : ""} has already been submitted from this device. Each participant may submit only once.`
       );
       return;
     }
@@ -288,6 +312,20 @@ export default function SurveyPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+
+    // Extra FE guard: block submission if localStorage flag is already set
+    try {
+      if (alreadySubmitted || localStorage.getItem("already_submitted") === "true") {
+        setAlreadySubmitted(true);
+        setErrorMessage(
+          "A response has already been submitted from this device. Only one submission per participant is allowed."
+        );
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     if (!validateCurrentSection()) return;
 
     // Final verification across all sections
@@ -346,6 +384,15 @@ export default function SurveyPage() {
             ? "A temporary server error occurred. Your answers are preserved—please click Submit again in a few seconds."
             : "Could not submit your response. Please check your answers and try again.";
 
+        if (res.status === 429 && data?.error?.includes("Duplicate")) {
+          try {
+            localStorage.setItem("already_submitted", "true");
+            setAlreadySubmitted(true);
+          } catch {
+            // ignore storage errors
+          }
+        }
+
         setErrorMessage(data?.error || fallbackByStatus);
         setIsSubmitting(false);
         return;
@@ -353,10 +400,13 @@ export default function SurveyPage() {
 
       const savedId = data.responseId || "RES-CONFIRMED";
       setCompletionCode(savedId);
+      setAlreadySubmitted(true);
+      setAlreadySubmittedId(savedId);
       if (data.resultSummary) {
         setResultSummary(data.resultSummary);
       }
       try {
+        localStorage.setItem("already_submitted", "true");
         localStorage.setItem("iit_survey_completed_id", savedId);
         if (data.resultSummary) {
           localStorage.setItem(
@@ -416,11 +466,16 @@ export default function SurveyPage() {
               </p>
             </div>
 
-            {alreadySubmittedId && (
+            {alreadySubmitted && (
               <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded p-3.5 mb-4">
-                <strong>Thank you!</strong> You have already completed this survey from this browser
-                (Reference ID: <span className="font-mono font-bold">{alreadySubmittedId}</span>).
-                Only one response per participant is permitted.
+                <strong>Thank you!</strong> You have already completed this survey from this device
+                {alreadySubmittedId ? (
+                  <>
+                    {" "}
+                    (Reference ID: <span className="font-mono font-bold">{alreadySubmittedId}</span>)
+                  </>
+                ) : null}
+                . Only one response per participant is permitted.
               </div>
             )}
 
@@ -518,9 +573,9 @@ export default function SurveyPage() {
                 <button
                   type="button"
                   onClick={handleStartSurvey}
-                  disabled={!ageConfirmed || isLoadingQuestions || Boolean(alreadySubmittedId)}
+                  disabled={!ageConfirmed || isLoadingQuestions || alreadySubmitted}
                   className={`w-full py-3 text-sm font-semibold rounded-md shadow-sm transition-all ${
-                    ageConfirmed && !isLoadingQuestions && !alreadySubmittedId
+                    ageConfirmed && !isLoadingQuestions && !alreadySubmitted
                       ? "bg-stone-900 text-white hover:bg-stone-800 cursor-pointer active:scale-[0.99]"
                       : "bg-stone-200 text-stone-400 cursor-not-allowed"
                   }`}
@@ -779,17 +834,19 @@ export default function SurveyPage() {
                 Response Recorded Successfully
               </h2>
               <p className="text-xs sm:text-sm text-stone-600 max-w-md mx-auto leading-relaxed">
-                Thank you for participating in this study. Your responses have been saved anonymously.
+                Thank you for participating in this study. Your responses have been saved anonymously, and only one submission per device is allowed.
               </p>
 
-              <div className="bg-stone-50 border border-stone-200 rounded p-2.5 max-w-xs mx-auto text-xs font-mono text-stone-700">
-                <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
-                  Confirmation ID
-                </span>
-                <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
-                  {completionCode}
-                </span>
-              </div>
+              {completionCode && (
+                <div className="bg-stone-50 border border-stone-200 rounded p-2.5 max-w-xs mx-auto text-xs font-mono text-stone-700">
+                  <span className="text-stone-400 block text-[9px] uppercase tracking-wider">
+                    Confirmation ID
+                  </span>
+                  <span className="text-sm font-bold text-stone-900 mt-0.5 block tracking-wider">
+                    {completionCode}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Participant Personal Score Breakdown */}
