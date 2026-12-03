@@ -210,10 +210,13 @@ export default function SurveyPage() {
   };
 
   const handleAnswerChange = (questionId: string, value: any) => {
-    setAnswers((prev) => ({
-      ...prev,
+    const wasUnanswered = answers[questionId] === undefined;
+    const updatedAnswers = {
+      ...answers,
       [questionId]: value,
-    }));
+    };
+
+    setAnswers(updatedAnswers);
     setUnansweredIds((prev) => {
       if (!prev.has(questionId)) return prev;
       const next = new Set(prev);
@@ -221,6 +224,26 @@ export default function SurveyPage() {
       return next;
     });
     setErrorMessage(null);
+
+    if (wasUnanswered && currentSection) {
+      const sectionQs = questions.filter((q) => q.sectionId === currentSection.id);
+      const currentIdx = sectionQs.findIndex((q) => q.id === questionId);
+
+      // Prefer the next unanswered question after the current one, or any remaining unanswered in section
+      const nextQuestion =
+        sectionQs.slice(currentIdx + 1).find((q) => updatedAnswers[q.id] === undefined) ||
+        sectionQs.find((q) => updatedAnswers[q.id] === undefined);
+
+      setTimeout(() => {
+        if (nextQuestion) {
+          const nextEl = document.getElementById(`q-${nextQuestion.id}`);
+          nextEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        } else {
+          const navEl = document.getElementById("section-nav-actions");
+          navEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 180);
+    }
   };
 
   const handleStartSurvey = () => {
@@ -662,7 +685,7 @@ export default function SurveyPage() {
                         id={`q-${q.id}`}
                         role="group"
                         aria-labelledby={`q-label-${q.id}`}
-                        className={`p-4 sm:p-6 rounded-xl transition-all duration-200 bg-white min-w-0 overflow-hidden ${
+                        className={`scroll-mt-20 p-4 sm:p-6 rounded-xl transition-all duration-200 bg-white min-w-0 overflow-hidden ${
                           isMissing
                             ? "border-2 border-rose-500 ring-2 ring-rose-200 shadow-md"
                             : isActiveFocus
@@ -833,7 +856,7 @@ export default function SurveyPage() {
             )}
 
             {/* Bottom Navigation Buttons */}
-            <div className="flex items-center justify-between gap-3 pt-2 pb-6">
+            <div id="section-nav-actions" className="scroll-mt-20 flex items-center justify-between gap-3 pt-2 pb-6">
               {currentSectionIndex > 0 ? (
                 <button
                   type="button"
