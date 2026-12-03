@@ -174,11 +174,17 @@ export default function AdminPage() {
     }
   };
 
-  const filteredSubmissions = submissions.filter((item) => {
-    const matchesId = item.responseId.toLowerCase().includes(searchQuery.toLowerCase().trim());
-    const matchesBadge = badgeFilter === "ALL" || item.profileBadge === badgeFilter;
-    return matchesId && matchesBadge;
-  });
+  const filteredSubmissions = submissions
+    .filter((item) => {
+      const matchesId = item.responseId.toLowerCase().includes(searchQuery.toLowerCase().trim());
+      const matchesBadge = badgeFilter === "ALL" || item.profileBadge === badgeFilter;
+      return matchesId && matchesBadge;
+    })
+    .sort((a, b) => {
+      const ta = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
+      const tb = b.submittedAt ? new Date(b.submittedAt).getTime() : 0;
+      return tb - ta;
+    });
 
   if (isAuthenticated === null) {
     return (

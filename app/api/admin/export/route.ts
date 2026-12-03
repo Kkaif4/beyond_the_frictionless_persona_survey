@@ -31,7 +31,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const { responses: responsesCol } = await getCollections();
-    const responses = await responsesCol.find({}).sort({ submittedAt: 1 }).toArray();
+    const responses = await responsesCol
+      .find({})
+      .sort({ submittedAt: -1, _id: -1 })
+      .toArray();
 
     // Standardized Column Headers for SPSS / R
     const questionKeys = [

@@ -17,7 +17,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const { responses: responsesCol } = await getCollections();
-    const rawDocs = await responsesCol.find({}).sort({ submittedAt: -1 }).toArray();
+    const rawDocs = await responsesCol
+      .find({})
+      .sort({ submittedAt: -1, _id: -1 })
+      .toArray();
 
     const scoredSubmissions = rawDocs.map(scoreSubmission);
     const validSubmissions = scoredSubmissions.filter((s) => !s.isFailedCheck);

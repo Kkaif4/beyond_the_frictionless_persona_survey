@@ -551,11 +551,17 @@
       const query = (searchTable.value || '').trim().toLowerCase();
       const badgeFilter = filterBadge.value;
 
-      const filtered = submissionsData.filter(item => {
-        const matchesQuery = item.responseId.toLowerCase().includes(query);
-        const matchesBadge = badgeFilter === 'ALL' || item.profileBadge === badgeFilter;
-        return matchesQuery && matchesBadge;
-      });
+      const filtered = submissionsData
+        .filter(item => {
+          const matchesQuery = item.responseId.toLowerCase().includes(query);
+          const matchesBadge = badgeFilter === 'ALL' || item.profileBadge === badgeFilter;
+          return matchesQuery && matchesBadge;
+        })
+        .sort((a, b) => {
+          const ta = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
+          const tb = b.submittedAt ? new Date(b.submittedAt).getTime() : 0;
+          return tb - ta;
+        });
 
       if (filtered.length === 0) {
         tableBody.innerHTML = `
