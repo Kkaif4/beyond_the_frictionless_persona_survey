@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
 
     // 4. Client IP extraction & Rate Limiting (anti-spam flood protection)
     const clientIp = getClientIp(req);
-    const rateLimit = await checkRateLimit("submit", clientIp, 10, 15 * 60 * 1000, true);
+    const rateLimit = await checkRateLimit("submit", clientIp, 3, 15 * 60 * 1000, true);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
