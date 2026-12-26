@@ -53,6 +53,7 @@ export async function getCollections(): Promise<{
   responses: Collection;
   integrity: Collection;
   rateLimits: Collection;
+  inquiries: Collection;
 }> {
   const db = await getDb();
   return {
@@ -61,6 +62,7 @@ export async function getCollections(): Promise<{
     responses: db.collection("responses_collection"),
     integrity: db.collection("integrity_collection"),
     rateLimits: db.collection("rate_limits_collection"),
+    inquiries: db.collection("inquiries_collection"),
   };
 }
 
@@ -71,7 +73,8 @@ export async function ensureIndexes(): Promise<void> {
   if (!global._mongoIndexesPromise) {
     global._mongoIndexesPromise = (async () => {
       try {
-        const { questions, sections, integrity, responses, rateLimits } = await getCollections();
+        const { questions, sections, integrity, responses, rateLimits, inquiries } =
+          await getCollections();
         await Promise.all([
           questions.createIndex({ order: 1 }),
           questions.createIndex({ id: 1 }, { unique: true }),
@@ -82,6 +85,7 @@ export async function ensureIndexes(): Promise<void> {
           responses.createIndex({ submittedAt: -1 }),
           rateLimits.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
           rateLimits.createIndex({ key: 1 }),
+          inquiries.createIndex({ createdAt: -1 }),
         ]);
       } catch (err) {
         global._mongoIndexesPromise = undefined;

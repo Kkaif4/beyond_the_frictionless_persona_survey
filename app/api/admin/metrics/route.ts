@@ -16,11 +16,18 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { responses: responsesCol } = await getCollections();
-    const rawDocs = await responsesCol
-      .find({})
-      .sort({ submittedAt: -1, _id: -1 })
-      .toArray();
+    const { responses: responsesCol, inquiries: inquiriesCol } = await getCollections();
+    const [rawDocs, rawInquiries] = await Promise.all([
+      responsesCol.find({}).sort({ submittedAt: -1, _id: -1 }).toArray(),
+      inquiriesCol.find({}).sort({ createdAt: -1, _id: -1 }).toArray(),
+    ]);
+
+    const inquiries = rawInquiries.map((doc) => ({
+      id: doc._id.toString(),
+      message: String(doc.message || ""),
+      replyTo: doc.replyTo ? String(doc.replyTo) : null,
+      createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
+    }));
 
     const scoredSubmissions = rawDocs.map(scoreSubmission);
     const validSubmissions = scoredSubmissions.filter((s) => !s.isFailedCheck);
@@ -74,6 +81,7 @@ export async function GET(req: NextRequest) {
         averageCollab: avgCollab,
       },
       submissions: scoredSubmissions,
+      inquiries,
     });
   } catch (error: any) {
     console.error("Admin metrics load error:", error);

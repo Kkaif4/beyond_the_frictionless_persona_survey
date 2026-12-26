@@ -10,7 +10,9 @@ export function ContactForm() {
   const [message, setMessage] = useState("");
   const [hp, setHp] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,7 +29,9 @@ export function ContactForm() {
       if (!res.ok || !data?.success) {
         setStatus({
           ok: false,
-          text: data?.error || "Unable to send your message right now. Please try again.",
+          text:
+            data?.error ||
+            "Unable to send your message right now. Please try again.",
         });
         return;
       }
@@ -35,7 +39,9 @@ export function ContactForm() {
       setReplyTo("");
       setStatus({
         ok: true,
-        text: data.message || "Your inquiry has been recorded for the study coordinator.",
+        text:
+          data.message ||
+          "Your inquiry has been recorded for the study coordinator.",
       });
     } catch {
       setStatus({
@@ -48,7 +54,10 @@ export function ContactForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="mt-3 pt-3 border-t border-stone-200 space-y-2.5">
+    <form
+      onSubmit={handleSubmit}
+      className="mt-3 pt-3 border-t border-stone-200 space-y-2.5"
+    >
       <input
         type="text"
         value={hp}
@@ -59,8 +68,11 @@ export function ContactForm() {
         className="hidden"
       />
       <div>
-        <label htmlFor="contact-message" className="block text-xs font-semibold text-stone-800 mb-1">
-          Send a question to the coordinator
+        <label
+          htmlFor="contact-message"
+          className="block text-xs font-semibold text-stone-800 mb-1"
+        >
+          Send a queries / question to the coordinator
         </label>
         <textarea
           id="contact-message"
@@ -75,7 +87,10 @@ export function ContactForm() {
         />
       </div>
       <div>
-        <label htmlFor="contact-reply" className="block text-xs font-medium text-stone-700 mb-1">
+        <label
+          htmlFor="contact-reply"
+          className="block text-xs font-medium text-stone-700 mb-1"
+        >
           Optional reply email (only if you want a response)
         </label>
         <input

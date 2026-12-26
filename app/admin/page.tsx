@@ -19,6 +19,13 @@ interface SummaryMetrics {
   averageCollab: number;
 }
 
+interface ParticipantInquiry {
+  id: string;
+  message: string;
+  replyTo: string | null;
+  createdAt: string | null;
+}
+
 export default function AdminPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [token, setToken] = useState<string>("");
@@ -48,6 +55,8 @@ export default function AdminPage() {
   });
 
   const [submissions, setSubmissions] = useState<ScoredSubmission[]>([]);
+  const [inquiries, setInquiries] = useState<ParticipantInquiry[]>([]);
+  const [deletingInquiryId, setDeletingInquiryId] = useState<string | null>(null);
 
   const loadData = async (activeToken: string) => {
     setIsLoading(true);
@@ -78,6 +87,7 @@ export default function AdminPage() {
       setIsAuthenticated(true);
       if (data.summary) setSummary(data.summary);
       if (data.submissions) setSubmissions(data.submissions);
+      if (Array.isArray(data.inquiries)) setInquiries(data.inquiries);
     } catch {
       setIsAuthenticated(true);
       setDbError("Network error while loading metrics.");
@@ -173,6 +183,35 @@ export default function AdminPage() {
       setDbError("Network error while downloading CSV.");
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleDeleteInquiry = async (inquiryId: string) => {
+    if (!token || deletingInquiryId) return;
+    setDeletingInquiryId(inquiryId);
+    setDbError(null);
+    try {
+      const res = await fetch(`/api/admin/inquiries?id=${encodeURIComponent(inquiryId)}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (res.status === 401) {
+        setIsAuthenticated(false);
+        sessionStorage.removeItem("iit_admin_token");
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setDbError(data?.error || "Failed to delete message.");
+        return;
+      }
+      setInquiries((prev) => prev.filter((item) => item.id !== inquiryId));
+    } catch {
+      setDbError("Network error while deleting message.");
+    } finally {
+      setDeletingInquiryId(null);
     }
   };
 
@@ -616,6 +655,73 @@ export default function AdminPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Participant Questions & Coordinator Messages */}
+      <div className="paper-card rounded-lg border border-stone-200 overflow-hidden shadow-sm mt-6">
+        <div className="p-3 sm:p-4 border-b border-stone-200 bg-stone-50 flex flex-wrap justify-between items-center gap-2">
+          <div>
+            <h2 className="serif-title text-sm sm:text-base font-bold text-stone-900">
+              Participant Questions &amp; Messages
+            </h2>
+            <p className="text-[11px] text-stone-500 mt-0.5">
+              Inquiries sent through the About &amp; Contact coordinator form.
+            </p>
+          </div>
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-stone-200 text-stone-800">
+            {inquiries.length} {inquiries.length === 1 ? "message" : "messages"}
+          </span>
+        </div>
+
+        {inquiries.length === 0 ? (
+          <div className="p-6 text-center text-stone-400 italic text-xs">
+            No participant messages or questions have been received yet.
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-200">
+            {inquiries.map((inq) => (
+              <div key={inq.id} className="p-4 sm:p-5 hover:bg-stone-50/70 transition space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] text-stone-500">
+                      {inq.createdAt
+                        ? `${new Date(inq.createdAt).toLocaleDateString()} · ${new Date(
+                            inq.createdAt
+                          ).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}`
+                        : "Unknown time"}
+                    </span>
+                    {inq.replyTo ? (
+                      <a
+                        href={`mailto:${inq.replyTo}`}
+                        className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono text-[11px] hover:underline"
+                      >
+                        Reply: {inq.replyTo}
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-stone-100 text-stone-600 border border-stone-200 text-[11px]">
+                        Anonymous (no reply email)
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteInquiry(inq.id)}
+                    disabled={deletingInquiryId === inq.id}
+                    className="text-[11px] px-2.5 py-1 rounded border border-stone-300 text-stone-600 hover:text-rose-700 hover:border-rose-300 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {deletingInquiryId === inq.id ? "Removing..." : "Delete"}
+                  </button>
+                </div>
+                <p className="text-xs sm:text-sm text-stone-900 whitespace-pre-wrap break-words leading-relaxed">
+                  {inq.message}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

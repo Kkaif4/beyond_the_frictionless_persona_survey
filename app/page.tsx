@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { Question, SurveySection } from "@/lib/questions";
 import { SiteFooter } from "@/components/SiteFooter";
+import { buildParticipantReflection, ParticipantReflection } from "@/lib/reflection";
 
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ declare global {
 const STORAGE_KEYS = {
   ALREADY_SUBMITTED: "already_submitted",
   COMPLETED_ID: "iit_survey_completed_id",
+  COMPLETED_REFLECTION: "iit_survey_completed_reflection",
   STARTED_AT: "iit_survey_started_at",
   DRAFT: "iit_survey_draft_v1",
 } as const;
@@ -78,6 +80,7 @@ export default function SurveyPage() {
   const [completionCode, setCompletionCode] = useState<string>("");
   const [alreadySubmitted, setAlreadySubmitted] = useState<boolean>(false);
   const [alreadySubmittedId, setAlreadySubmittedId] = useState<string | null>(null);
+  const [reflection, setReflection] = useState<ParticipantReflection | null>(null);
   const [consentHighlight, setConsentHighlight] = useState(false);
   const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasRestoredDraftRef = useRef(false);
@@ -109,6 +112,12 @@ export default function SurveyPage() {
         if (prevId) {
           setAlreadySubmittedId(prevId);
           setCompletionCode(prevId);
+        }
+        try {
+          const rawRef = localStorage.getItem(STORAGE_KEYS.COMPLETED_REFLECTION);
+          if (rawRef) setReflection(JSON.parse(rawRef));
+        } catch {
+          // ignore invalid reflection cache
         }
         setStage("success");
         localStorage.removeItem(STORAGE_KEYS.DRAFT);
@@ -600,12 +609,15 @@ export default function SurveyPage() {
       }
 
       const savedId = data.responseId || "RES-CONFIRMED";
+      const snapshot = buildParticipantReflection(answers, durationSeconds);
       setCompletionCode(savedId);
+      setReflection(snapshot);
       setAlreadySubmitted(true);
       setAlreadySubmittedId(savedId);
       try {
         localStorage.setItem(STORAGE_KEYS.ALREADY_SUBMITTED, "true");
         localStorage.setItem(STORAGE_KEYS.COMPLETED_ID, savedId);
+        localStorage.setItem(STORAGE_KEYS.COMPLETED_REFLECTION, JSON.stringify(snapshot));
         localStorage.removeItem(STORAGE_KEYS.DRAFT);
         localStorage.removeItem(STORAGE_KEYS.STARTED_AT);
         sessionStorage.removeItem(STORAGE_KEYS.DRAFT);
@@ -1150,6 +1162,52 @@ export default function SurveyPage() {
                 communication.
               </p>
             </div>
+
+            {reflection && (
+              <div className="bg-stone-50 border border-stone-200 rounded-xl p-4 sm:p-5 text-left space-y-3.5 max-w-lg mx-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-2.5">
+                  <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-stone-500">
+                    Your Study Snapshot
+                  </span>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-stone-900 text-white">
+                    {reflection.archetype}
+                  </span>
+                </div>
+
+                <h3 className="serif-title text-sm sm:text-base font-bold text-stone-950">
+                  {reflection.headline}
+                </h3>
+
+                <p className="text-xs sm:text-sm text-stone-800 leading-relaxed">
+                  {reflection.summary}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {reflection.highlights.map((item) => (
+                    <div
+                      key={item.label}
+                      className="bg-white border border-stone-200 rounded-lg px-3 py-2"
+                    >
+                      <span className="block text-[10px] uppercase tracking-wide text-stone-500 font-medium">
+                        {item.label}
+                      </span>
+                      <span className="block text-xs font-semibold text-stone-900 mt-0.5 truncate">
+                        {item.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="bg-amber-50/70 border-l-2 border-stone-700 px-3 py-2 rounded-r text-xs text-stone-700 leading-relaxed">
+                  {reflection.takeawayTip}
+                </div>
+
+                <p className="text-[11px] text-stone-500 leading-snug">
+                  This reflection is a brief, non-clinical snapshot generated strictly to thank you
+                  for participating—no clinical or diagnostic assessment is performed.
+                </p>
+              </div>
+            )}
 
             {completionCode && (
               <div className="bg-stone-50 border border-stone-200 rounded p-3 max-w-xs mx-auto text-xs font-mono text-stone-700">
